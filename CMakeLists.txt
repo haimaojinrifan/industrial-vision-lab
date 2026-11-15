@@ -53,6 +53,16 @@ function(add_cv_app name)
 endfunction()
 
 # ---------------------------------------------------------------------------
+# vision_core —— 可复用的测量算法库
+#   库本身不认识文件、不认识命令行：调用方给 cv::Mat，拿 RectResult 回去。
+# ---------------------------------------------------------------------------
+add_library(vision_core STATIC
+    src/vision/rect_measurer.cpp
+    src/vision/rect_self_test.cpp)
+target_include_directories(vision_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(vision_core PUBLIC ${OpenCV_LIBS})
+
+# ---------------------------------------------------------------------------
 # Main programs
 # ---------------------------------------------------------------------------
 add_cv_app(day1_hello     src/day1_hello.cpp)
@@ -63,6 +73,8 @@ add_cv_app(day4_check     src/day4_check.cpp)
 add_cv_app(day4_straight  src/day4_straight.cpp)
 add_cv_app(day5_detect    src/day5_detect.cpp)
 add_cv_app(day6_measure   src/day6_measure.cpp)
+# day6_measure 只是 CLI：测量算法在 vision_core 里
+target_link_libraries(day6_measure PRIVATE vision_core ${OpenCV_LIBS})
 add_cv_app(day8_homography src/day8_homography.cpp)
 
 # Synthetic data generators (they do not need a camera)

@@ -17,6 +17,9 @@ day4_calib  ──►  day4_check / day4_straight  ──►  day5_detect  ─�
 cv_1/
 ├── CMakeLists.txt
 ├── cmake/copy_runtime_dlls.cmake   构建后自动把 OpenCV 运行库拷到输出目录
+├── include/vision/                 对外接口（任何程序都能 include，包括 Qt 界面）
+│   ├── rect_measurer.h             RectMeasurer / RectResult / MeasureOptions
+│   └── rect_self_test.h            合成图自检接口
 ├── src/                            主线程序（每个对应一个阶段）
 │   ├── day1_hello.cpp              环境自检
 │   ├── day2_mat.cpp                cv::Mat 内存模型实验
@@ -25,7 +28,10 @@ cv_1/
 │   ├── day4_check.cpp              畸变校正的位移可视化
 │   ├── day4_straight.cpp           直线度检验（判断标定能不能用于测量）
 │   ├── day5_detect.cpp             缺陷检测（黑帽 + 顶帽 + 形态学）
-│   └── day6_measure.cpp            尺寸测量（像素当量 + 矩形拟合 + 四点单应校正）
+│   ├── day6_measure.cpp            尺寸测量 CLI（解析参数 → 读图 → 调 vision_core → 打印）
+│   └── vision/                     vision_core 库实现：不读文件、不打印、不知道路径
+│       ├── rect_measurer.cpp       分割 / 矩形拟合 / 像素当量 / 四点单应
+│       └── rect_self_test.cpp      合成图自检
 ├── tools/                          生成器 + 调试探针
 │   ├── gen_workpiece.cpp           合成带缺陷的工件图
 │   ├── gen_circle.cpp              合成圆点标定图
@@ -79,6 +85,7 @@ cmake --build build -j
 | 缺陷检测 | `.\gen_workpiece.exe workpiece.png`<br>`.\gen_workpiece.exe good.png 0`<br>`.\day5_detect.exe workpiece.png good.png` | 画出 5 个框（4 暗 + 1 亮），0 误检；良品图上 0 框 |
 | 尺寸测量 | `.\day6_measure.exe --self-rect` | `long 601.5 / short 380.0`，`err +0.18 %` |
 | 单应校正 | `.\day6_measure.exe --self-homography` | 3 个场景全 `[PASS]`：角点误差 2.2 px，标记间距 +0.4 %，`[SELF] PASS`（退出码 0） |
+| 库自检 | `.\day6_measure.exe --self-test` | 上面两项 + 标定闭环（当量误差 +0.12 %），末行 `[SELF-TEST] PASS`（退出码 0） |
 | 真实标定复算 | `.\day4_calib.exe --solve 25 ..\data\samples\calib_imgs` | `fx≈550.9`，`RMS≈1.07 px` |
 
 ---
@@ -142,12 +149,36 @@ cmake --build build -j
 
 ### 3. 尺寸测量（`day6_measure`）
 
+测量算法已经独立成库 `vision_core`（`include/vision/rect_measurer.h` + `src/vision/rect_measurer.cpp`），`day6_measure.cpp` 只剩 CLI：
+
+```cpp
+vision::RectMeasurer m;                       // 默认 Otsu + 暗目标
+vision::RectResult   r;
+if (m.measure(src, r)) m.report(r, std::cout, "SINGLE");   // 不读文件、不打印
+```
+
+库里没有 `imread` / `imwrite` / `printf` / `std::cout`，也不知道任何文件路径：调用方给 `cv::Mat`，拿 `RectResult`（含 `vis` 可视化和 `notes` 诊断文本）自己决定怎么存、怎么显示。Qt 界面直接 include 这个头文件即可，不用再 `system("day6_measure.exe ...")`。自检也一样：`runMeasureSelfTest(os)` 一个文件都不写，只有显式给前缀（CLI 传 `"self"`）时才落 `self_rect.png` / `self_homography_*.png`。重构前后 `--single / --calib / --rectify / --batch-fixed / --self-rect / --self-homography` 的输出逐字节一致（`fc /b` 校验，PNG 也一致），只有 `--help` 多了 `--self-test` 一行；之后的贴边闸门是有意改行为，见下。
+
 | 场景 | 结果 |
 |---|---|
 | 合成矩形自检 | long 601.467 px（+1.467）、short 379.977 px（+1.613）；当量 0.142319 mm/px，短边预测误差 **+0.18 %** |
-| 真实银行卡 | long 259.40 / short 134.58 px，ratio 1.927；短边预测 44.41 mm vs 真值 53.98 mm，误差 **−17.7 %** |
+| 真实卡片（`quad_src_cap_0.png`，大角度俯拍） | long 253.00 / short 99.00 px，ratio 2.556（真值 1.586，`[geom]` 告警 **+61 %**）；短边预测 33.50 mm vs 真值 53.98 mm，误差 **−37.9 %** |
 
-真实场景的 −17.7 % **不是算法误差，是相机不垂直**：卡片投影比例 1.927 而真卡是 1.586，反推镜头轴与卡片法线差约 35°，短边被透视压缩了 18 %。程序里的 `[geom]` 告警会直接拦下这种照片。
+**2026-11-15 修正：之前的 `long 259.40 / short 134.58`（−17.7 %）作废。** 那批数字根本不是卡：分割抓到的是**贴着画幅边缘的暗带**（在 `quad_src_cap_0.png` 上是 `bbox [0,0,640×283]`，面积 28.5 %，比卡片大，面积闸门 1 %~60 % 拦不住），于是 `long = 639 px = 640 − 1`、量的是背景。现在轮廓外接框碰到任何一条画幅边就直接丢弃，并在 `[seg]` 行报出丢弃数量：
+
+```
+[seg] mode=3  fg=40.3%  contours=9  accepted area=22766 (7.4% of frame)
+[seg] 1 contour(s) ignored: they touch the frame edge (clipped part / background)
+```
+
+如果所有候选都贴边，`--single` 会直说"目标被画幅裁掉了、轮廓不全，从它算出的尺寸是假的"，而不是给一个数。改正之后剩下的 −37.9 % **确实是相机不垂直**（ratio 2.556 vs 1.586，反推镜头轴与卡片法线差得更多），`[geom]` 告警照旧拦下它。
+
+批量统计不需要每张都存可视化图时可以关掉那一次整图分配（640×480×3 ≈ 900 KB/张）：
+
+```cpp
+vision::MeasureOptions opt;
+opt.wantVis = false;                          // vis 留空，数字不变
+```
 
 ### 4. 四点单应校正（`day6_measure --rectify`）
 
@@ -159,7 +190,7 @@ cmake --build build -j
 | 大偏航（长边被压到比短边还短） | 2.24 px | +0.39 % | 边长比已经无法判断朝向，单应仍能还原真实长宽比 |
 | 竖拍卡片（配合 `--card-portrait`） | 2.24 px | +0.36 % | 不轮转角点会横向拉伸 1.586 倍 |
 
-同一张斜拍图先用 `--single` 量：`ratio 1.363`，短边 62.8 mm（真值 53.98，**+16.4 %**）；用 `--rectify` 校正后当量恒为 0.1 mm/px，透视这项误差直接消失。剩下的 2.2 px 角点偏差来自 `approxPolyDP` 的像素量化，折算成比例约 0.4 % —— 这是下一步换亚像素边缘拟合要消掉的部分。
+同一张斜拍图先用 `--single` 量：`ratio 1.363`，短边 62.8 mm（真值 53.98，**+16.4 %**）—— 这是**透视**（梯形外轮廓被 `minAreaRect` 撑宽），和上面那条"量到画幅边缘"的假数据无关；用 `--rectify` 校正后当量恒为 0.1 mm/px，透视这项误差直接消失。剩下的 2.2 px 角点偏差来自 `approxPolyDP` 的像素量化，折算成比例约 0.4 % —— 这是下一步换亚像素边缘拟合要消掉的部分。
 
 ---
 
@@ -172,7 +203,7 @@ cmake --build build -j
 | 相机取流与曝光 | 完成 | DSHOW 640×480，手动曝光 −3（max 192 不削顶），8 fps |
 | 相机标定 | 完成 | RMS 1.07 px，主点偏移属已知风险 |
 | 缺陷检测 | 完成 | 5/5 命中 0 误检；暗缺陷阈值 = 良品图 p99.9 ×3（≈21），随采集条件自适应 |
-| 尺寸测量 | **未完成** | 合成数据 +0.18 %；透视造成的 −17.7 % 已由四点单应消除（正视图 0.1 mm/px），仍缺标准件对标 |
+| 尺寸测量 | **未完成** | 合成数据 +0.18 %；真实采集的短边误差来自相机不垂直（贴画幅边的假数据已由贴边闸门拦掉）；四点单应把透视误差清零（正视图 0.1 mm/px），仍缺标准件对标 |
 | 重复性统计 | **未完成** | 尚未取得可信的重复测量标准差 |
 | Qt 界面 | 未开始 | 计划第 3 阶段 |
 
