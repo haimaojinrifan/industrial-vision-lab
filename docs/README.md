@@ -32,6 +32,7 @@ cv_1/
 │   └── vision/                     vision_core 库实现：不读文件、不打印、不知道路径
 │       ├── rect_measurer.cpp       分割 / 矩形拟合 / 像素当量 / 四点单应
 │       └── rect_self_test.cpp      合成图自检
+├── src/qt/                         Qt 界面壳（独立 CMake 工程，见下文「Qt 界面」）
 ├── tools/                          生成器 + 调试探针
 │   ├── gen_workpiece.cpp           合成带缺陷的工件图
 │   ├── gen_circle.cpp              合成圆点标定图
@@ -55,22 +56,48 @@ cv_1/
 | 项 | 版本 |
 |---|---|
 | 系统 | Windows 10 / 11 |
-| 编译器 | MinGW-w64 g++ (x86_64)，`E:\mingw64\bin` |
-| 构建 | CMake ≥ 3.21，生成器 `MinGW Makefiles` |
-| OpenCV | 4.12.0，vcpkg `x64-mingw-dynamic` |
+| 编译器 | `E:\Qt\Tools\mingw1310_64\bin`（GCC 13.1.0，posix 线程 / msvcrt / SEH） |
+| 构建 | CMake ≥ 3.21，生成器 `MinGW Makefiles` 或 `Ninja` |
+| OpenCV | 4.12.0，源码自编（`C:\Users\cxk\vision-deps\install`，与 Qt 同一套工具链） |
 
-> 注意：vcpkg 自带的 Debug 版 OpenCV（`libopencv_*4d.dll`）与 Release 可执行文件混用会在 `cvtColor` 里崩溃。本项目用 `CMAKE_MAP_IMPORTED_CONFIG_DEBUG RELEASE` 强制 OpenCV 始终使用 Release 库，并把运行库直接拷到输出目录，不依赖 PATH。
+> **工具链必须统一**：Qt 的 `mingw_64` 二进制是用 GCC 13.1 / posix 线程编的，OpenCV 也必须用同一套编译。`E:\mingw64` 的 GCC 15.2 是 win32 线程，`std::mutex` 为 40 字节（posix 侧是 8 字节），跨 DLL 混用会在 `std::condition_variable` 阻塞等待时死锁。
+
+> 注意：Debug 版 OpenCV 与 Release 可执行文件混用可能在 `cvtColor` 里崩溃（vcpkg 的 Debug 包尤其明显）。本项目用 `CMAKE_MAP_IMPORTED_CONFIG_DEBUG RELEASE` 强制 OpenCV 始终使用 Release 库，并把运行库直接拷到输出目录，不依赖 PATH。
 
 ## 构建
 
 ```powershell
-cmake -S . -B build -G "MinGW Makefiles" `
-      -DOpenCV_DIR=C:/Users/<you>/vcpkg/installed/x64-mingw-dynamic/share/opencv4 `
+cmake -S . -B build-qt -G "MinGW Makefiles" `
+      -DCMAKE_CXX_COMPILER=E:/Qt/Tools/mingw1310_64/bin/g++.exe `
+      -DCMAKE_C_COMPILER=E:/Qt/Tools/mingw1310_64/bin/gcc.exe `
+      -DOpenCV_DIR=C:/Users/cxk/vision-deps/install/x64/mingw/lib `
       -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
+cmake --build build-qt -j
 ```
 
 需要调试探针时加 `-DBUILD_PROBES=ON`（默认关闭，避免拖慢常规构建）。
+
+### Qt 界面（`src/qt`）
+
+```powershell
+cmake -S src/qt -B build/qt-app -G Ninja `
+      -DCMAKE_PREFIX_PATH=E:/Qt/6.11.0/mingw_64 `
+      -DCMAKE_CXX_COMPILER=E:/Qt/Tools/mingw1310_64/bin/g++.exe
+cmake --build build/qt-app
+.\build\qt-app\qt_skeleton.exe            # 可传入图片路径作为参数
+```
+
+界面：左侧预览（`QLabel`）、右侧日志（`QTextEdit`）、底部「打开相机」「测量」。
+
+> **整条链现在是一套工具链**：Qt 6.11.0 的 `mingw_64` 二进制、`src/qt` 的界面代码、`vision_core`、
+> 以及 `C:\Users\cxk\vision-deps\install` 里的 OpenCV 4.12.0，全部由 `E:\Qt\Tools\mingw1310_64`
+> （GCC 13.1 / posix 线程 / msvcrt / SEH）编译，运行时共用同一个 `libstdc++-6.dll`。
+> 因此 `std::mutex` 两边都是 8 字节，跨 DLL 的 `std::condition_variable` 不再有死锁问题。
+>
+> 不要再用 vcpkg 的 `x64-mingw-dynamic`（GCC 15.2 / win32 线程）：`std::mutex` 是 40 字节，
+> 和 Qt 的 8 字节对不上，实测会在 `std::condition_variable` 阻塞等待时死锁。
+>
+> 构建目录别和根工程共用：`build/` 给根工程，Qt 壳用 `build/qt-app`。
 
 ---
 

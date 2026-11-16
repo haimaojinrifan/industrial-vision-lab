@@ -38,6 +38,13 @@ function(add_cv_app name)
             list(APPEND _runtime_dirs "${OpenCV_INSTALL_PATH}/bin"
                                       "${OpenCV_INSTALL_PATH}/debug/bin")
         endif()
+        # 自编 OpenCV 的布局是 <root>/x64/mingw/{lib,bin}，而 OpenCVConfig.cmake 把
+        # OpenCV_INSTALL_PATH 报成 <root>（bin 在 x64/mingw/bin，不在 <root>/bin），
+        # 所以还要从 OpenCV_DIR（…/x64/mingw/lib）反推真正的 bin 目录。
+        if(OpenCV_DIR)
+            get_filename_component(_opencv_bin_dir "${OpenCV_DIR}/../bin" ABSOLUTE)
+            list(APPEND _runtime_dirs "${_opencv_bin_dir}")
+        endif()
         get_filename_component(_compiler_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
         list(APPEND _runtime_dirs "${_compiler_bin_dir}")
 
