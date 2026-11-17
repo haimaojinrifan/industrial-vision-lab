@@ -60,7 +60,7 @@ cv_1/
 | 构建 | CMake ≥ 3.21，生成器 `MinGW Makefiles` 或 `Ninja` |
 | OpenCV | 4.12.0，源码自编（`C:\Users\cxk\vision-deps\install`，与 Qt 同一套工具链） |
 
-> **工具链必须统一**：Qt 的 `mingw_64` 二进制是用 GCC 13.1 / posix 线程编的，OpenCV 也必须用同一套编译。`E:\mingw64` 的 GCC 15.2 是 win32 线程，`std::mutex` 为 40 字节（posix 侧是 8 字节），跨 DLL 混用会在 `std::condition_variable` 阻塞等待时死锁。
+> **工具链必须统一**：Qt 的 `mingw_64` 二进制是用 GCC 13.1 / posix 线程编的，OpenCV 也必须用同一套编译。`E:\mingw64` 的 GCC 15.2 是 win32 线程，`std::mutex` 为 40 字节（posix 侧是 8 字节），跨 DLL 混用会让一侧按错误的大小操作内存，随机崩溃且轻量压测难以复现。
 
 > 注意：Debug 版 OpenCV 与 Release 可执行文件混用可能在 `cvtColor` 里崩溃（vcpkg 的 Debug 包尤其明显）。本项目用 `CMAKE_MAP_IMPORTED_CONFIG_DEBUG RELEASE` 强制 OpenCV 始终使用 Release 库，并把运行库直接拷到输出目录，不依赖 PATH。
 
@@ -92,10 +92,21 @@ cmake --build build/qt-app
 > **整条链现在是一套工具链**：Qt 6.11.0 的 `mingw_64` 二进制、`src/qt` 的界面代码、`vision_core`、
 > 以及 `C:\Users\cxk\vision-deps\install` 里的 OpenCV 4.12.0，全部由 `E:\Qt\Tools\mingw1310_64`
 > （GCC 13.1 / posix 线程 / msvcrt / SEH）编译，运行时共用同一个 `libstdc++-6.dll`。
-> 因此 `std::mutex` 两边都是 8 字节，跨 DLL 的 `std::condition_variable` 不再有死锁问题。
+> 因此整条链只有一个线程模型，跨 DLL 传递 `std::mutex` 之类的对象是安全的。
 >
-> 不要再用 vcpkg 的 `x64-mingw-dynamic`（GCC 15.2 / win32 线程）：`std::mutex` 是 40 字节，
-> 和 Qt 的 8 字节对不上，实测会在 `std::condition_variable` 阻塞等待时死锁。
+> 不要再用 vcpkg 的 `x64-mingw-dynamic`（GCC 15.2 / win32 线程）：同名 `libstdc++-6.dll`
+> 一个进程只能加载一个，两个模型的对象布局对不上。实测 `sizeof`：
+>
+> | 类型 | win32 模型（GCC 15.2） | posix 模型（GCC 13.1） |
+> |---|---|---|
+> | `std::mutex` | **40** | **8** |
+> | `std::condition_variable` | 8 | 8 |
+> | `std::thread` | 8 | 8 |
+>
+> `std::mutex` 由一种模型分配、另一种模型加锁，等于写越界 32 字节，踩坏相邻堆内存，
+> 表现为随机崩溃——而且轻量压测往往测不出来。
+> `std::condition_variable` 虽然大小相同，但内部实现（`pthread_cond_t` vs `CONDITION_VARIABLE`）
+> 完全不同，跨边界传递同样属于未定义行为。两者都只能靠"整条链同一个模型"来保证。
 >
 > 构建目录别和根工程共用：`build/` 给根工程，Qt 壳用 `build/qt-app`。
 
@@ -229,10 +240,10 @@ opt.wantVis = false;                          // vis 留空，数字不变
 | cv::Mat 内存模型 | 完成 | 浅拷贝 / ROI / 连续性的实测数据在 `day2_mat` 输出里 |
 | 相机取流与曝光 | 完成 | DSHOW 640×480，手动曝光 −3（max 192 不削顶），8 fps |
 | 相机标定 | 完成 | RMS 1.07 px，主点偏移属已知风险 |
-| 缺陷检测 | 完成 | 5/5 命中 0 误检；暗缺陷阈值 = 良品图 p99.9 ×3（≈21），随采集条件自适应 |
+| 缺陷检测 | 完成 | 5/5 命中 0 误检；阈值 = `max(8, 0.2 × max响应)`，两档对比度（1.0× / 0.45×）同参数通过；弱对比下真正起作用的是下限 8 |
 | 尺寸测量 | **未完成** | 合成数据 +0.18 %；真实采集的短边误差来自相机不垂直（贴画幅边的假数据已由贴边闸门拦掉）；四点单应把透视误差清零（正视图 0.1 mm/px），仍缺标准件对标 |
-| 重复性统计 | **未完成** | 尚未取得可信的重复测量标准差 |
-| Qt 界面 | 未开始 | 计划第 3 阶段 |
+| 重复性统计 | 完成 | 同机位 30 次：长边 std 0.014 mm、短边 std 0.035 mm；三个角度间差 1.7 % |
+| Qt 界面 | V0 完成 | 预览 + 相机 + 测量按钮 + 日志；界面层不含算法，全部经 `vision_core` 调用 |
 
 ---
 
@@ -273,7 +284,7 @@ opt.wantVis = false;                          // vis 留空，数字不变
 2. **先 undistort 再做单应**：单应只能消姿态，消不掉镜头畸变，边缘区域还得用 `calib_final.yaml` 校正一遍
 3. **亚像素边缘拟合**：用四点直线拟合替代 `minAreaRect` / `approxPolyDP`，消掉 +1.5 px 外扩和 2 px 角点量化
 4. **重复性统计**：固定相机与光照，同一工件重摆 30 次，给出标准差
-5. **自建数据集** + Qt 界面
+5. **自建数据集**：把仿真工件换成真实采样（缺陷 200~500 张 + 良品 200 张），覆盖真实光照与材质
 
 ## 参考
 
