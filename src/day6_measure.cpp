@@ -3,12 +3,10 @@
 #include "vision/rect_measurer.h"
 #include "vision/rect_self_test.h"
 #include <opencv2/opencv.hpp>
-#include <chrono>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -103,6 +101,42 @@ static void runBatch(const std::string& folder, const vision::MeasureOptions& op
     m.report(batch, std::cout, scale);
 }
 
+// 预览直到按下回车（开始拍）或 ESC（取消）；返回 false 表示用户取消
+static bool previewUntilEnter(cv::VideoCapture& cap, const std::string& win)
+{
+    while (true)
+    {
+        cv::Mat frame;  cap >> frame;
+        if (frame.empty()) { std::cerr << "camera read fail\n"; return false; }
+        cv::putText(frame, "ENTER = start capture    ESC = quit", cv::Point(10, 25),
+                    cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(0, 255, 0), 2);
+        cv::imshow(win, frame);
+        const int k = cv::waitKey(1) & 0xFF;
+        if (k == 13 || k == 10) return true;              // 回车（\r / \n 两种编码）
+        if (k == 27) { std::cout << "capture cancelled\n"; return false; }
+    }
+}
+
+// 两张之间保持预览刷新：既让用户看到画面，也把采集缓冲里的旧帧读掉
+static bool previewFor(cv::VideoCapture& cap, const std::string& win, double sec,
+                       const std::string& hint)
+{
+    const double t0 = static_cast<double>(cv::getTickCount());
+    while (true)
+    {
+        cv::Mat frame;  cap >> frame;
+        if (!frame.empty())
+        {
+            if (!hint.empty())
+                cv::putText(frame, hint, cv::Point(10, 25), cv::FONT_HERSHEY_SIMPLEX, 0.6,
+                            cv::Scalar(0, 255, 0), 2);
+            cv::imshow(win, frame);
+        }
+        if ((cv::waitKey(1) & 0xFF) == 27) { std::cout << "capture stopped by ESC\n"; return false; }
+        if ((static_cast<double>(cv::getTickCount()) - t0) / cv::getTickFrequency() >= sec) return true;
+    }
+}
+
 static void runCapture(const std::string& folder, int n, double exposure)
 {
     fs::create_directories(folder);
@@ -112,7 +146,12 @@ static void runCapture(const std::string& folder, int n, double exposure)
     cap.set(cv::CAP_PROP_AUTO_EXPOSURE, 0);  cap.set(cv::CAP_PROP_EXPOSURE, exposure);  // 手动曝光
     for (int i = 0; i < 10; ++i) { cv::Mat t; cap >> t; }   // 前几帧还是旧参数，丢掉
 
-    for (int i = 0; i < n; ++i)
+    const std::string win = "capture preview";
+    cv::namedWindow(win, cv::WINDOW_AUTOSIZE);
+    std::cout << "[capture] preview: ENTER = start, ESC = quit\n";
+
+    bool ok = previewUntilEnter(cap, win);
+    for (int i = 0; ok && i < n; ++i)
     {
         cv::Mat frame;  cap >> frame;
         if (frame.empty()) break;
@@ -126,8 +165,10 @@ static void runCapture(const std::string& folder, int n, double exposure)
                   << "  mean=" << std::fixed << std::setprecision(1) << mu[0]
                   << "  max=" << std::setprecision(0) << mx
                   << (mx >= 253 ? "   <-- CLIPPED, lower exposure" : "") << "\n";
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+        ok = previewFor(cap, win, 1.0,
+                        "saved " + std::to_string(i + 1) + "/" + std::to_string(n) + "    ESC = stop");
     }
+    cv::destroyWindow(win);
 }
 
 static void showHelp()
@@ -137,7 +178,8 @@ usage:
   --self-test                           all synthetic self tests, no image file needed
   --self-rect                           only the rectangle measure self test
   --self-homography                     only the quad + homography self test
-  --capture <dir> <n> [exposure]        grab n stills (default exposure -3)
+  --capture <dir> <n> [exposure]        live preview; ENTER starts the n stills,
+                                        ESC quits (default exposure -3)
   --single  <img> [--mode 3]            measure one image, writes measure_vis.png
   --calib   <img> [--mode 3]            print scale (mm/px), writes calib_vis.png
   --batch-fixed <dir> [--mode 3] [--scale s]   repeatability stats
