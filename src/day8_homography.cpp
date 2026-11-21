@@ -244,6 +244,11 @@ struct Measured
     bool ok = false;
 };
 
+static bool gUndist = false;          // --undistort <yaml> : 先按标定去畸变再建单应
+static cv::Mat gK, gD;
+static bool gDebugSeg = false;        // --debug-seg : 打印每个候选轮廓的过滤原因
+static bool gBright = false;   // 被测物是「暗背景上的亮物体」时置 true
+
 static std::vector<Measured> measureOthers(const cv::Mat& rectified, cv::Rect cardBox,
                                            const cv::Mat& valid, cv::Mat& vis)
 {
@@ -255,47 +260,118 @@ static std::vector<Measured> measureOthers(const cv::Mat& rectified, cv::Rect ca
 
     // 画布边缘是"照片之外"补的黑边，必须涂白，否则会和画面里的黑色物体连成一片
     if (!valid.empty())
-        gray.setTo(255, valid == 0);
+        gray.setTo(gBright ? 0 : 255, valid == 0);
 
     cv::Mat blur;
     cv::GaussianBlur(gray, blur, cv::Size(5, 5), 0);
 
-    // 大块实心目标要用全局 Otsu。自适应阈值在"大片均匀暗区"的内部
-    // 局部均值同样偏暗，只有边缘会被判成前景 → 得到的是一个空心的轮廓圈。
+    // 关键：Otsu 必须在「有效像素」上统计，不能把画布补边算进去。
+    // 之前把补边涂成 255，直方图在 255 处堆了一座山，Otsu 阈值被推到 250 左右，
+    // 于是整张图几乎全被判成前景 —— 黑纸反而淹没在一个巨大的连通域里。
+    double otsuT = 0.0;
+    {
+        std::vector<uchar> vals;
+        vals.reserve((size_t)blur.total());
+        for (int y = 0; y < blur.rows; ++y)
+        {
+            const uchar* p = blur.ptr<uchar>(y);
+            const uchar* v = valid.empty() ? nullptr : valid.ptr<uchar>(y);
+            for (int x = 0; x < blur.cols; ++x)
+                if (!v || v[x]) vals.push_back(p[x]);
+        }
+        if (!vals.empty())
+        {
+            cv::Mat s(1, (int)vals.size(), CV_8U, vals.data());
+            otsuT = cv::threshold(s, s, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
+        }
+    }
+
     cv::Mat bin;
-    cv::threshold(blur, bin, 0, 255, cv::THRESH_BINARY_INV | cv::THRESH_OTSU);
+    cv::threshold(blur, bin, otsuT, 255,
+                  gBright ? cv::THRESH_BINARY : cv::THRESH_BINARY_INV);
+    if (!valid.empty())
+        bin.setTo(0, valid == 0);          // 画布外一律算背景
 
     // 铅笔线常常断成几段，先膨胀把它们连成一个闭合轮廓
+    // 开运算先断开「被测物与深色背景之间」的细连接，
+    // 否则两者会连成一个巨大轮廓，被测物永远出不来。
+    cv::Mat kOpen = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(9, 9));
+    cv::morphologyEx(bin, bin, cv::MORPH_OPEN, kOpen);
+
     cv::Mat k = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
     cv::dilate(bin, bin, k, cv::Point(-1, -1), 2);
 
     std::vector<std::vector<cv::Point>> contours;
+    if (gDebugSeg) cv::imwrite("seg_bin.png", bin);
     cv::findContours(bin, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
 
     const double total = (double)rectified.total();
 
+    // ---- 场景闸门 ----------------------------------------------------------
+    // 只要画面边界上挂着一大片前景（桌面、阴影、另一张深色纸），被测物就可能
+    // 被并进那个巨大的连通域里：RETR_EXTERNAL 只返回外壳，物体永远不会出现在
+    // 候选列表中，而程序还会若无其事地给出别的数字。
+    // 工业测量的基本要求是「数据可疑时拒绝出数」，不是「给一个看起来合理的值」。
+    {
+        double borderArea = 0.0;
+        for (const auto& c : contours)
+        {
+            cv::Rect br = cv::boundingRect(c);
+            const bool touches = br.x <= 1 || br.y <= 1
+                              || br.x + br.width  >= rectified.cols - 1
+                              || br.y + br.height >= rectified.rows - 1;
+            if (touches)
+                borderArea = std::max(borderArea, cv::contourArea(c));
+        }
+
+        const double limit = 0.20 * total;
+        if (borderArea > limit)
+        {
+            std::cout << "        [FATAL] background not clean: a " << (long)borderArea
+                      << "-px region touches the frame ("
+                      << cv::format("%.1f", 100.0 * borderArea / total)
+                      << "% of canvas, limit 20%)\n"
+                         "                -> put white paper around the target so nothing dark "
+                         "reaches the image border, then re-shoot\n";
+            vis = rectified.clone();
+            return out;                     // 不出数据
+        }
+    }
+
+    int cand = 0;
     for (const auto& c : contours)
     {
+        ++cand;
         double area = cv::contourArea(c);
-        if (area < 0.005 * total) continue;
-
         cv::Rect br = cv::boundingRect(c);
-        // 跳过卡片本体（以及和它大幅重叠的轮廓）
-        cv::Rect inter = br & cardBox;
-        double interArea = (double)inter.area();
-        if (interArea > 0.5 * br.area()) continue;
-        if (interArea > 0.5 * cardBox.area()) continue;
-
         cv::RotatedRect rr = cv::minAreaRect(c);
-        if (rr.size.height < 30) continue;        // 小于 3 mm 的不算目标
-
-        // 只收"实体矩形"：轮廓面积应接近外接矩形面积。
-        // 阴影带、细长条纹填充率很低，会被这一步挡掉。
         double fill = area / std::max(1.0, (double)rr.size.width * rr.size.height);
-        if (fill < 0.70) continue;
         double w = std::max(rr.size.width, rr.size.height);
         double h = std::min(rr.size.width, rr.size.height);
-        if (h < 20) continue;
+
+        const char* why = nullptr;
+        if (area < 0.005 * total) why = "too small";
+        else
+        {
+            cv::Rect inter = br & cardBox;
+            double interArea = (double)inter.area();
+            if (br.x <= 1 || br.y <= 1 || br.x + br.width >= rectified.cols - 1 || br.y + br.height >= rectified.rows - 1)
+                                                                 why = "touches border";
+            else if (interArea > 0.5 * br.area())                why = "overlaps card";
+            else if (interArea > 0.5 * cardBox.area())           why = "overlaps card";
+            else if (rr.size.height < 30)                        why = "thin (<3mm)";
+            else if (fill < 0.70)                                why = "low fill";
+            else if (h < 20)                                     why = "short side <2mm";
+        }
+
+        if (gDebugSeg)
+            std::cout << "  [seg#" << cand << "] area=" << (long)area
+                      << " br=(" << br.x << "," << br.y << " " << br.width << "x" << br.height
+                      << ") wh=" << (int)w << "x" << (int)h
+                      << " fill=" << fill
+                      << " -> " << (why ? why : "ACCEPT") << "\n";
+
+        if (why) continue;
 
         Measured m;
         m.rr = rr;
@@ -391,11 +467,53 @@ static bool pickQuadManual(const cv::Mat& src, std::vector<cv::Point2f>& quad)
     quad = st.pts;
     return quad.size() == 4;
 }
+// ---- 棋盘格基准：内角点由 cornerSubPix 给到 0.1 px 量级 ----
+// 手点卡片四角的人工误差是 3 %~23 %（实测），棋盘格内角是几何定义，误差 0.1 px。
+static const int    kBoardCols = 9;
+static const int    kBoardRows = 6;
+static double       gBoardSquareMm = 0.0;   // >0 表示启用棋盘格基准
+
+static bool detectBoardQuad(const cv::Mat& src, std::vector<cv::Point2f>& quad)
+{
+    cv::Mat gray;
+    if (src.channels() == 3) cv::cvtColor(src, gray, cv::COLOR_BGR2GRAY);
+    else                     gray = src;
+
+    std::vector<cv::Point2f> cs;
+    int flags = cv::CALIB_CB_ADAPTIVE_THRESH | cv::CALIB_CB_NORMALIZE_IMAGE;
+    if (!cv::findChessboardCorners(gray, cv::Size(kBoardCols, kBoardRows), cs, flags))
+        return false;
+    if ((int)cs.size() != kBoardCols * kBoardRows)
+        return false;
+
+    cv::cornerSubPix(gray, cs, cv::Size(11, 11), cv::Size(-1, -1),
+                     cv::TermCriteria(cv::TermCriteria::EPS + cv::TermCriteria::COUNT, 30, 0.1));
+
+    // findChessboardCorners 按行优先返回，取四个最外的内角
+    const int N = kBoardCols * kBoardRows;
+    quad.clear();
+    quad.push_back(cs[0]);                  // 左上
+    quad.push_back(cs[kBoardCols - 1]);     // 右上
+    quad.push_back(cs[N - 1]);              // 右下
+    quad.push_back(cs[N - kBoardCols]);     // 左下
+    return true;
+}
+
 static void processOne(const std::string& path, int canvasW, int canvasH,
                        int ox, int oy, const std::string& tag)
 {
     cv::Mat src = cv::imread(path);
     if (src.empty()) { std::cout << "read fail: " << path << "\n"; return; }
+
+    // 可选：先用标定结果去畸变，再建单应。
+    // 棋盘格在画面中央（畸变小），被测物常在边角（畸变大），
+    // 用中央标定的单应去量边角目标会带来系统性比例误差。
+    if (gUndist && !gK.empty())
+    {
+        cv::Mat u;
+        cv::undistort(src, u, gK, gD);
+        src = u;
+    }
 
     std::vector<cv::Point2f> quad;
     std::string base = fs::path(path).filename().string();
@@ -418,6 +536,15 @@ static void processOne(const std::string& path, int canvasW, int canvasH,
         {
             std::cout << "[" << tag << "] " << fs::path(path).filename().string()
                       << "  -> skipped by user\n";
+            return;
+        }
+    }
+    else if (gBoardSquareMm > 0)
+    {
+        if (!detectBoardQuad(src, quad))
+        {
+            std::cout << "[" << tag << "] " << fs::path(path).filename().string()
+                      << "  -> chessboard 9x6 NOT found\n";
             return;
         }
     }
@@ -519,7 +646,7 @@ int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::cout << "usage: day8_homography <img|dir> [--manual] [--quads file] [--canvas WxH] [--offset X,Y]\n";
+        std::cout << "usage: day8_homography <img|dir> [--manual] [--quads file] [--canvas WxH] [--offset X,Y] [--bright]\n";
         return 0;
     }
 
@@ -553,6 +680,21 @@ int main(int argc, char** argv)
             gHasQuads = !gQuads.empty();
         }
         else if (s == "--quad-all") { gQuadAll = true; }
+        else if (s == "--bright") { gBright = true; }
+        else if (s == "--debug-seg") { gDebugSeg = true; }
+        else if (s == "--undistort" && i + 1 < argc)
+        {
+            cv::FileStorage fs(argv[++i], cv::FileStorage::READ);
+            if (fs.isOpened())
+            {
+                fs["camera_matrix"] >> gK;
+                fs["distortion_coefficients"] >> gD;
+                gUndist = !gK.empty() && !gD.empty();
+                std::cout << "[undistort] loaded " << argv[i]
+                          << "  fx=" << gK.at<double>(0,0) << "  k1=" << gD.at<double>(0,0) << "\n";
+            }
+            else std::cout << "[undistort] cannot open " << argv[i] << "\n";
+        }
         else if (s == "--ref" && i + 1 < argc)
         {
             std::string v(argv[++i]);
@@ -565,6 +707,16 @@ int main(int argc, char** argv)
                 CARD_W_U = (int)std::lround(CARD_W_MM * UNITS_PER_MM);
                 CARD_H_U = (int)std::lround(CARD_H_MM * UNITS_PER_MM);
             }
+        }
+        else if (s == "--board" && i + 1 < argc)
+        {
+            // --board 25 表示 9x6 内角、方格边长 25 mm
+            // 四个最外内角围成的矩形 = 8 格 x 5 格
+            gBoardSquareMm = std::stod(argv[++i]);
+            CARD_W_MM = (kBoardCols - 1) * gBoardSquareMm;
+            CARD_H_MM = (kBoardRows - 1) * gBoardSquareMm;
+            CARD_W_U = (int)std::lround(CARD_W_MM * UNITS_PER_MM);
+            CARD_H_U = (int)std::lround(CARD_H_MM * UNITS_PER_MM);
         }
         else if (s == "--save-quads" && i + 1 < argc) { gSaveQuads = argv[++i]; }
         else if (s == "--offset" && i + 1 < argc)
