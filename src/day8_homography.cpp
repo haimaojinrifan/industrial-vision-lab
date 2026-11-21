@@ -248,6 +248,7 @@ static bool gUndist = false;          // --undistort <yaml> : 先按标定去畸
 static cv::Mat gK, gD;
 static bool gDebugSeg = false;        // --debug-seg : 打印每个候选轮廓的过滤原因
 static bool gBright = false;   // 被测物是「暗背景上的亮物体」时置 true
+static int  gDilateIter = 0;   // --dilate N : 膨胀次数，每加一轮轮廓外扩 1 px（左右各一次）
 
 static std::vector<Measured> measureOthers(const cv::Mat& rectified, cv::Rect cardBox,
                                            const cv::Mat& valid, cv::Mat& vis)
@@ -299,7 +300,7 @@ static std::vector<Measured> measureOthers(const cv::Mat& rectified, cv::Rect ca
     cv::morphologyEx(bin, bin, cv::MORPH_OPEN, kOpen);
 
     cv::Mat k = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
-    cv::dilate(bin, bin, k, cv::Point(-1, -1), 2);
+    cv::dilate(bin, bin, k, cv::Point(-1, -1), gDilateIter);
 
     std::vector<std::vector<cv::Point>> contours;
     if (gDebugSeg) cv::imwrite("seg_bin.png", bin);
@@ -682,6 +683,7 @@ int main(int argc, char** argv)
         else if (s == "--quad-all") { gQuadAll = true; }
         else if (s == "--bright") { gBright = true; }
         else if (s == "--debug-seg") { gDebugSeg = true; }
+    else if (s == "--dilate")   { gDilateIter = std::max(0, std::atoi(argv[++i])); }
         else if (s == "--undistort" && i + 1 < argc)
         {
             cv::FileStorage fs(argv[++i], cv::FileStorage::READ);
