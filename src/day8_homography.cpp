@@ -250,6 +250,111 @@ static bool gDebugSeg = false;        // --debug-seg : 打印每个候选轮廓�
 static bool gBright = false;   // 被测物是「暗背景上的亮物体」时置 true
 static int  gDilateIter = 0;   // --dilate N : 膨胀次数，每加一轮轮廓外扩 1 px（左右各一次）
 
+// 沿法向 n 在 q 附近 ±R 采样灰度剖面，找 50% 灰阶跨越的亚像素位置。
+// 阈值化得到的轮廓总是落在灰度过渡带的外侧（把半亮半暗的像素也算成前景），
+// 这个函数把边界拉回到过渡带的中点 —— 这就是那 0.5 mm/边 偏置的来源。
+static bool subpixEdgeCross(const cv::Mat& g8, cv::Point2f q, cv::Point2f n,
+                            double R, cv::Point2f& out)
+{
+    const int N = (int)(2.0 * R) + 1;
+    std::vector<double> t(N), v(N);
+    for (int i = 0; i < N; ++i)
+    {
+        t[i] = -R + (double)i;
+        const cv::Point2f p(q.x + n.x * t[i], q.y + n.y * t[i]);
+        const int x0 = (int)std::floor(p.x), y0 = (int)std::floor(p.y);
+        if (x0 < 0 || y0 < 0 || x0 + 1 >= g8.cols || y0 + 1 >= g8.rows) return false;
+        const double fx = p.x - x0, fy = p.y - y0;
+        const uchar* r0 = g8.ptr<uchar>(y0);
+        const uchar* r1 = g8.ptr<uchar>(y0 + 1);
+        v[i] = (1 - fx) * (1 - fy) * r0[x0] + fx * (1 - fy) * r0[x0 + 1]
+             + (1 - fx) * fy * r1[x0] + fx * fy * r1[x0 + 1];
+    }
+
+    // 两端各取 8 个样本求中位数，谁暗谁亮由数值决定 ——
+    // 不能靠"翻转数组"，那样只是把两端换了个名字，暗/亮还是反的。
+    std::vector<double> head(v.begin(), v.begin() + 8);
+    std::vector<double> tail(v.end() - 8, v.end());
+    std::sort(head.begin(), head.end());
+    std::sort(tail.begin(), tail.end());
+    const double medA = head[head.size() / 2];
+    const double medB = tail[tail.size() / 2];
+    const double dark = std::min(medA, medB);
+    const double light = std::max(medA, medB);
+    if (light - dark < 25.0) return false;      // 对比度太低，亚像素没有意义
+    const double half = 0.5 * (dark + light);
+
+    if (gDebugSeg)
+    {
+        static int dbg = 0;
+        if (dbg < 4)
+        {
+            ++dbg;
+            std::cout << "  [prof] dark=" << (int)dark << " light=" << (int)light
+                      << " half=" << (int)half << "  v:";
+            for (int i = 0; i < N; ++i) std::cout << " " << (int)v[i];
+            std::cout << "\n";
+        }
+    }
+
+    for (int i = 0; i + 1 < N; ++i)
+    {
+        const double a = v[i] - half, b = v[i + 1] - half;
+        if (a * b < 0.0)
+        {
+            const double f = a / (a - b);
+            const double ts = t[i] + f * (t[i + 1] - t[i]);
+            out = cv::Point2f(q.x + n.x * (float)ts, q.y + n.y * (float)ts);
+            return true;
+        }
+    }
+    return false;
+}
+
+// 用亚像素边缘重拟合四条边、再求交，得到亚像素级的四个角。
+// 输入输出都是画布坐标（unit），顺序沿四边形一圈。
+static bool subpixQuad(const cv::Mat& g8, const cv::Point2f in[4],
+                       std::vector<cv::Point2f>& out)
+{
+    cv::Point2f center(0.f, 0.f);
+    for (int i = 0; i < 4; ++i) center += in[i];
+    center *= 0.25f;
+
+    cv::Vec4f lines[4];
+    for (int k = 0; k < 4; ++k)
+    {
+        const cv::Point2f p0 = in[k], p1 = in[(k + 1) % 4];
+        cv::Point2f d = p1 - p0;
+        const double L = cv::norm(d);
+        if (L < 20.0) return false;
+        d *= (float)(1.0 / L);
+
+        cv::Point2f nrm(d.y, -d.x);
+        const cv::Point2f mid = p0 + (p1 - p0) * 0.5f;
+        if ((mid - center).dot(nrm) < 0.f) nrm = -nrm;   // 法向一律朝外
+
+        std::vector<cv::Point2f> pts;
+        pts.reserve(25);
+        for (int s = 0; s < 25; ++s)
+        {
+            const double u = 0.15 + 0.70 * (double)s / 24.0;   // 避开两端角区
+            const cv::Point2f q = p0 + (p1 - p0) * (float)u;
+            cv::Point2f e;
+            if (subpixEdgeCross(g8, q, nrm, 25.0, e)) pts.push_back(e);
+        }
+        if (gDebugSeg)
+            std::cout << "  [subpix] side" << k << " edgeL=" << (int)L
+                      << " pts=" << pts.size() << "\n";
+        if (pts.size() < 10) return false;
+        cv::fitLine(pts, lines[k], cv::DIST_L2, 0, 0.01, 0.01);
+    }
+
+    out.assign(4, cv::Point2f());
+    for (int k = 0; k < 4; ++k)
+        if (!intersectLines(lines[(k + 3) % 4], lines[k], out[k])) return false;
+    return true;
+}
+
 static std::vector<Measured> measureOthers(const cv::Mat& rectified, cv::Rect cardBox,
                                            const cv::Mat& valid, cv::Mat& vis)
 {
@@ -376,15 +481,39 @@ static std::vector<Measured> measureOthers(const cv::Mat& rectified, cv::Rect ca
 
         Measured m;
         m.rr = rr;
-        m.w_mm = w / UNITS_PER_MM;
-        m.h_mm = h / UNITS_PER_MM;
-        m.ok = true;
-        out.push_back(m);
 
         cv::Point2f p[4];
         rr.points(p);
+
+        const double rawW = w / UNITS_PER_MM;
+        const double rawH = h / UNITS_PER_MM;
+        double sw = rawW, sh = rawH;
+
+        std::vector<cv::Point2f> spq;
+        if (subpixQuad(blur, p, spq))
+        {
+            sw = 0.5 * (cv::norm(spq[1] - spq[0]) + cv::norm(spq[2] - spq[3])) / UNITS_PER_MM;
+            sh = 0.5 * (cv::norm(spq[3] - spq[0]) + cv::norm(spq[2] - spq[1])) / UNITS_PER_MM;
+            if (sw < sh) std::swap(sw, sh);
+        }
+
+        std::cout << cv::format("        [RECT] raw=%.2f x %.2f  subpix=%.2f x %.2f  "
+                                "delta=%+.2f/%+.2f mm\n",
+                                rawW, rawH, sw, sh, sw - rawW, sh - rawH);
+
+        m.w_mm = sw;
+        m.h_mm = sh;
+        m.ok = true;
+        out.push_back(m);
+
         for (int i = 0; i < 4; ++i)
             cv::line(vis, p[i], p[(i + 1) % 4], cv::Scalar(0, 0, 255), 2);
+        if (spq.size() == 4)
+            for (int i = 0; i < 4; ++i)
+            {
+                cv::line(vis, spq[i], spq[(i + 1) % 4], cv::Scalar(255, 0, 255), 1);
+                cv::circle(vis, spq[i], 3, cv::Scalar(0, 255, 0), -1);
+            }
         cv::putText(vis, cv::format("%.1f x %.1f mm", m.w_mm, m.h_mm),
                     cv::Point((int)rr.center.x - 60, (int)rr.center.y),
                     cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(0, 0, 255), 2);
