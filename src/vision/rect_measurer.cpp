@@ -306,6 +306,98 @@ bool RectMeasurer::calibrate(const RectResult& reference, double longMm, double 
     return true;
 }
 
+// 沿法向在 q 附近 ±R 采样灰度，找 50% 灰阶跨越的亚像素位置。
+// 阈值化轮廓总落在过渡带外侧，这一步把它拉回过渡带中点（约 0.5 px）。
+static bool subpixCross(const cv::Mat& g8, cv::Point2f q, cv::Point2f n,
+                        double R, cv::Point2f& out)
+{
+    const int N = (int)(2.0 * R) + 1;
+    std::vector<double> t(N), v(N);
+    for (int i = 0; i < N; ++i)
+    {
+        t[i] = -R + (double)i;
+        const cv::Point2f p(q.x + n.x * (float)t[i], q.y + n.y * (float)t[i]);
+        const int x0 = (int)std::floor(p.x), y0 = (int)std::floor(p.y);
+        if (x0 < 0 || y0 < 0 || x0 + 1 >= g8.cols || y0 + 1 >= g8.rows) return false;
+        const float fx = p.x - x0, fy = p.y - y0;
+        const uchar* r0 = g8.ptr<uchar>(y0);
+        const uchar* r1 = g8.ptr<uchar>(y0 + 1);
+        v[i] = (1 - fx) * (1 - fy) * r0[x0] + fx * (1 - fy) * r0[x0 + 1]
+             + (1 - fx) * fy * r1[x0] + fx * fy * r1[x0 + 1];
+    }
+
+    std::vector<double> head(v.begin(), v.begin() + 6);
+    std::vector<double> tail(v.end() - 6, v.end());
+    std::sort(head.begin(), head.end());
+    std::sort(tail.begin(), tail.end());
+    const double dark  = std::min(head[head.size() / 2], tail[tail.size() / 2]);
+    const double light = std::max(head[head.size() / 2], tail[tail.size() / 2]);
+    if (light - dark < 25.0) return false;
+
+    const double half = 0.5 * (dark + light);
+    for (int i = 0; i + 1 < N; ++i)
+    {
+        const double a = v[i] - half, b = v[i + 1] - half;
+        if (a * b < 0.0)
+        {
+            const double f  = a / (a - b);
+            const double ts = t[i] + f * (t[i + 1] - t[i]);
+            out = cv::Point2f(q.x + n.x * (float)ts, q.y + n.y * (float)ts);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool lineCross(const cv::Vec4f& a, const cv::Vec4f& b, cv::Point2f& out)
+{
+    const double det = a[0] * (-b[1]) - (-b[0]) * a[1];
+    if (std::fabs(det) < 1e-9) return false;
+    const double rx = b[2] - a[2], ry = b[3] - a[3];
+    const double tt = (rx * (-b[1]) - (-b[0]) * ry) / det;
+    out.x = (float)(a[2] + tt * a[0]);
+    out.y = (float)(a[3] + tt * a[1]);
+    return true;
+}
+
+// 四条边各取若干法向剖面定位亚像素边缘点，拟合直线后相邻求交
+static bool subpixQuad(const cv::Mat& g8, const cv::Point2f in[4], double R,
+                       std::vector<cv::Point2f>& out)
+{
+    cv::Point2f c(0.f, 0.f);
+    for (int i = 0; i < 4; ++i) c += in[i];
+    c *= 0.25f;
+
+    cv::Vec4f lines[4];
+    for (int k = 0; k < 4; ++k)
+    {
+        const cv::Point2f p0 = in[k], p1 = in[(k + 1) % 4];
+        cv::Point2f d = p1 - p0;
+        const double L = cv::norm(d);
+        if (L < 8.0) return false;
+        d *= (float)(1.0 / L);
+
+        cv::Point2f nrm(d.y, -d.x);
+        if ((p0 + (p1 - p0) * 0.5f - c).dot(nrm) < 0.f) nrm = -nrm;
+
+        std::vector<cv::Point2f> pts;
+        pts.reserve(21);
+        for (int s = 0; s < 21; ++s)
+        {
+            const double u = 0.15 + 0.70 * (double)s / 20.0;
+            cv::Point2f e;
+            if (subpixCross(g8, p0 + (p1 - p0) * (float)u, nrm, R, e)) pts.push_back(e);
+        }
+        if (pts.size() < 8) return false;
+        cv::fitLine(pts, lines[k], cv::DIST_L2, 0, 0.01, 0.01);
+    }
+
+    out.assign(4, cv::Point2f());
+    for (int k = 0; k < 4; ++k)
+        if (!lineCross(lines[(k + 3) % 4], lines[k], out[k])) return false;
+    return true;
+}
+
 bool RectMeasurer::measure(const cv::Mat& src, RectResult& out) const
 {
     out = RectResult();
@@ -322,6 +414,44 @@ bool RectMeasurer::measure(const cv::Mat& src, RectResult& out) const
     out.shortPx = seg.rr.size.height;
     out.ratio   = out.longPx / out.shortPx;
     out.vis     = seg.vis;
+
+    // ---- 亚像素边缘：把阈值轮廓的外扩偏置消掉 ----
+    // 源图上边缘过渡带只有 2~3 px，所以扫描半径取 4 px 就够。
+    {
+        cv::Mat g8;
+        if (src.channels() == 3) cv::cvtColor(src, g8, cv::COLOR_BGR2GRAY);
+        else                     g8 = src;
+        cv::GaussianBlur(g8, g8, cv::Size(5, 5), 0);
+
+        cv::Point2f p[4];
+        seg.rr.points(p);
+
+        std::vector<cv::Point2f> spq;
+        if (subpixQuad(g8, p, 4.0, spq))
+        {
+            const double l1 = cv::norm(spq[1] - spq[0]);
+            const double l2 = cv::norm(spq[2] - spq[3]);
+            const double s1 = cv::norm(spq[3] - spq[0]);
+            const double s2 = cv::norm(spq[2] - spq[1]);
+            double nl = 0.5 * (l1 + l2), ns = 0.5 * (s1 + s2);
+            if (nl < ns) std::swap(nl, ns);
+
+            std::ostringstream os;
+            os << cv::format("\n[subpix] raw=%.2f/%.2f px  refined=%.2f/%.2f px  "
+                             "delta=%+.2f/%+.2f px",
+                             out.longPx, out.shortPx, nl, ns,
+                             nl - out.longPx, ns - out.shortPx);
+            out.notes += os.str();
+
+            out.longPx  = nl;
+            out.shortPx = ns;
+            out.ratio   = (ns > 0.0) ? nl / ns : 0.0;
+        }
+        else
+        {
+            out.notes += "\n[subpix] skipped (weak contrast or too few edge points)";
+        }
+    }
 
     if (scaleMmPerPx_ > 0.0)
     {
