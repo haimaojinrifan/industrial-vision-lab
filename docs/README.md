@@ -1,12 +1,17 @@
-# 工业视觉检测与尺寸测量实验
+# 工业零件缺陷检测与尺寸测量系统
 
-C++17 / OpenCV 4.x 实现的工业视觉链路练习：**相机标定 → 畸变校正 → 光照归一化 → 缺陷检测 → 尺寸测量**。
-
+C++17 / OpenCV 4.12 / ONNX Runtime / Qt6 / SQLite 实现的工业视觉系统：
+- **底层几何与传统视觉链路**：相机标定 → 畸变校正 → 光照归一化 → 传统缺陷检测 → 亚像素尺寸测量与四点单应校正
+- **桌面端缺陷检测完整闭环**：**传统 OpenCV 预处理（去噪 + Lab-CLAHE + Unsharp 锐化）→ ONNX Runtime 轻量级 YOLO 推理 → Qt 多线程实时显示 → SQLite 缺陷数据存库与 CSV 导出**
 
 ```
-_calib  ──►  _check / _straight  ──►  _detect  ──►  _measure
-棋盘格标定        畸变校正是否可信                缺陷检测          像素 → 毫米
-                                                                   └─ --rectify 四点单应
+传统几何/标定链路：
+calib  ──►  check / straight  ──►  detect  ──►  measure
+棋盘格标定     畸变校正是否可信         传统缺陷检测     像素 → 毫米（--rectify 四点单应）
+
+Qt 桌面端深度学习完整闭环（src/qt）：
+Camera/Image ──► [QThread InspectionWorker] ──► OpenCV 预处理 ──► ONNX Runtime YOLO ──► UI 实时预览 + OK/NG 看板
+                                                                                           └─► SQLite 存库 + NG 存图 + CSV 导出
 ```
 
 ---
@@ -17,30 +22,41 @@ _calib  ──►  _check / _straight  ──►  _detect  ──►  _measure
 cv_1/
 ├── CMakeLists.txt
 ├── cmake/copy_runtime_dlls.cmake   构建后自动把 OpenCV 运行库拷到输出目录
-├── include/vision/                 对外接口（任何程序都能 include，包括 Qt 界面）
+├── include/vision/                 对外接口（纯 C++ 算法库，不依赖 Qt）
 │   ├── rect_measurer.h             RectMeasurer / RectResult / MeasureOptions
-│   └── rect_self_test.h            合成图自检接口
-├── src/                            主线程序（每个对应一个阶段）
-│   ├── hello.cpp              环境自检
-│   ├── mat.cpp                cv::Mat 内存模型实验
-│   ├── cap.cpp                VideoCapture / VideoWriter 取流与帧率
-│   ├── calib.cpp              棋盘格标定（含 --synth 合成自检）
-│   ├── check.cpp              畸变校正的位移可视化
-│   ├── straight.cpp           直线度检验（判断标定能不能用于测量）
-│   ├── detect.cpp             缺陷检测（黑帽 + 顶帽 + 形态学）
-│   ├── measure.cpp            尺寸测量 CLI（解析参数 → 读图 → 调 vision_core → 打印）
+│   ├── rect_self_test.h            合成图自检接口
+│   ├── preprocessor.h              传统 OpenCV 预处理（高斯/双边去噪、Lab-CLAHE、Unsharp 锐化）
+│   └── yolo_detector.h             ONNX Runtime YOLO 推理引擎（兼容 YOLOv8/v11 与 YOLOv5）
+├── src/                            主线 CLI 程序（每个对应一个阶段）
+│   ├── hello.cpp                   环境自检
+│   ├── mat.cpp                     cv::Mat 内存模型实验
+│   ├── cap.cpp                     VideoCapture / VideoWriter 取流与帧率
+│   ├── calib.cpp                   棋盘格标定（含 --synth 合成自检）
+│   ├── check.cpp                   畸变校正的位移可视化
+│   ├── straight.cpp                直线度检验（判断标定能不能用于测量）
+│   ├── detect.cpp                  传统缺陷检测（黑帽 + 顶帽 + 形态学）
+│   ├── measure.cpp                 尺寸测量 CLI（解析参数 → 读图 → 调 vision_core → 打印）
+│   ├── homography.cpp              四点单应校正实验
 │   └── vision/                     vision_core 库实现：不读文件、不打印、不知道路径
 │       ├── rect_measurer.cpp       分割 / 矩形拟合 / 像素当量 / 四点单应
-│       └── rect_self_test.cpp      合成图自检
-├── src/qt/                         Qt 界面壳（独立 CMake 工程，见下文「Qt 界面」）
+│       ├── rect_self_test.cpp      合成图自检
+│       ├── preprocessor.cpp        传统 OpenCV 预处理实现
+│       └── yolo_detector.cpp       ONNX Runtime Letterbox / NCHW / NMS / 可视化实现
+├── src/qt/                         Qt6 多线程工业缺陷检测桌面端（独立 CMake 工程）
+│   ├── mainwindow.h / .cpp         主界面（预览视图切换、参数配置、良率看板、历史表、CSV 导出）
+│   ├── inspection_worker.h / .cpp  QThread 独立推理线程（实时流防堆积丢帧）
+│   ├── defect_database.h / .cpp    SQLite 缺陷数据库（inspections + defects 双表、WAL、事务）
+│   ├── e2e_test.cpp                无头端到端闭环验证（预处理 → ONNX YOLO → SQLite → CSV）
+│   └── CMakeLists.txt / deploy_qt.cmake
 ├── tools/                          生成器 + 调试探针
 │   ├── gen_workpiece.cpp           合成带缺陷的工件图
 │   ├── gen_circle.cpp              合成圆点标定图
+│   ├── self_test.cpp               测量模块独立自检
 │   └── probe_*.cpp                 15 个一次性探针，每个对应一次问题定位
 ├── data/
 │   ├── calib_final.yaml            定稿的相机内参
 │   ├── calib_alt_simple.yaml       备选模型（k1,k2 两参数，未采用）
-│   └── samples/                    真实采集样本（棋盘格 21 张）
+│   └── models/                     轻量级 YOLO 模型与类别表（yolov8n.onnx / coco.names）
 └── docs/
     ├── README.md
     ├── CALIB.md                    标定的完整记录与已知风险
@@ -59,6 +75,8 @@ cv_1/
 | 编译器 | `E:\Qt\Tools\mingw1310_64\bin`（GCC 13.1.0，posix 线程 / msvcrt / SEH） |
 | 构建 | CMake ≥ 3.21，生成器 `MinGW Makefiles` 或 `Ninja` |
 | OpenCV | 4.12.0，源码自编（`C:\Users\cxk\vision-deps\install`，与 Qt 同一套工具链） |
+| ONNX Runtime | 1.32.0 Windows x64 SDK（`C:\Users\cxk\vision-deps\onnxruntime`，纯 C ABI 直接链接 `onnxruntime.dll`） |
+| Qt / 数据库 | Qt 6.11.0（`Qt6::Widgets` + `Qt6::Sql` + `QSQLITE` 驱动） |
 
 > **工具链必须统一**：Qt 的 `mingw_64` 二进制是用 GCC 13.1 / posix 线程编的，OpenCV 也必须用同一套编译。`E:\mingw64` 的 GCC 15.2 是 win32 线程，`std::mutex` 为 40 字节（posix 侧是 8 字节），跨 DLL 混用会让一侧按错误的大小操作内存，随机崩溃且轻量压测难以复现。
 
@@ -77,17 +95,26 @@ cmake --build build-qt -j
 
 需要调试探针时加 `-DBUILD_PROBES=ON`（默认关闭，避免拖慢常规构建）。
 
-### Qt 界面（`src/qt`）
+### Qt 多线程缺陷检测桌面端（`src/qt`）
 
 ```powershell
 cmake -S src/qt -B build/qt-app -G Ninja `
       -DCMAKE_PREFIX_PATH=E:/Qt/6.11.0/mingw_64 `
       -DCMAKE_CXX_COMPILER=E:/Qt/Tools/mingw1310_64/bin/g++.exe
-cmake --build build/qt-app
-.\build\qt-app\qt_skeleton.exe            # 可传入图片路径作为参数
+cmake --build build/qt-app -j 8
+
+# 启动桌面端（自动加载 data/models/yolov8n.onnx 与 data/defects.db）
+.\build\qt-app\qt_skeleton.exe            # 也可传入图片路径作为参数
+
+# 运行无头端到端闭环自检（OpenCV 预处理 → ONNX YOLO → SQLite → CSV）
+.\build\qt-app\vision_e2e_test.exe <onnx_path> <labels_path> <image_path>
 ```
 
-界面：左侧预览（`QLabel`）、右侧日志（`QTextEdit`）、底部「打开相机」「测量」。
+**核心功能**：
+- **传统 OpenCV 预处理**：支持高斯 / 双边去噪、Lab-CLAHE 光照均衡、Unsharp 划痕锐化，界面支持实时切换「检测结果 / 预处理图 / 原图」视图，并可联动 `RectMeasurer` 几何尺寸测量。
+- **ONNX Runtime 轻量级 YOLO 推理**：默认加载 `data/models/yolov8n.onnx`（640×640，CPU 实测推理 ~39 ms），支持点击「加载 ONNX 模型...」热切换自训练的工业缺陷模型（如 NEU-DET / PCB 缺陷模型，自动兼容 YOLOv8/v11 与 YOLOv5 输出格式，并自动匹配同目录 `.names` / `.txt` 类别表）。
+- **Qt 多线程防卡顿**：`InspectionWorker` 运行在独立 `QThread`，相机 30 fps 实时流下采用原子忙标志位丢帧策略（latest-frame-wins），避免推理队列堆积。
+- **SQLite 缺陷数据闭环**：`DefectDatabase` 通过 `Qt6::Sql` + `QSQLITE`（WAL 模式 + 外键约束 + 事务写入）持久化每次检测的汇总与缺陷框明细，提供实时 OK/NG 良率看板、状态筛选、双击记录回看 NG 截图与 UTF-8 BOM CSV 导出。
 
 > **整条链现在是一套工具链**：Qt 6.11.0 的 `mingw_64` 二进制、`src/qt` 的界面代码、`vision_core`、
 > 以及 `C:\Users\cxk\vision-deps\install` 里的 OpenCV 4.12.0，全部由 `E:\Qt\Tools\mingw1310_64`
@@ -118,13 +145,13 @@ cmake --build build/qt-app
 
 | 程序 | 命令 | 期望输出 |
 |---|---|---|
-| 环境自检 | `.\_hello.exe` | 弹出测试图案窗口，标题带 OpenCV 版本 |
-| 标定自检 | `.\_calib.exe --synth` | 12/12 视角检出，`fx≈604`，`RMS≈0.12 px` |
-| 缺陷检测 | `.\gen_workpiece.exe workpiece.png`<br>`.\gen_workpiece.exe good.png 0`<br>`.\detect.exe workpiece.png good.png` | 画出 5 个框（4 暗 + 1 亮），0 误检；良品图上 0 框 |
+| 环境自检 | `.\hello.exe` | 弹出测试图案窗口，标题带 OpenCV 版本 |
+| 标定自检 | `.\calib.exe --synth` | 12/12 视角检出，`fx≈604`，`RMS≈0.12 px` |
+| 传统缺陷检测 | `.\gen_workpiece.exe workpiece.png`<br>`.\gen_workpiece.exe good.png 0`<br>`.\detect.exe workpiece.png good.png` | 画出 5 个框（4 暗 + 1 亮），0 误检；良品图上 0 框 |
 | 尺寸测量 | `.\measure.exe --self-rect` | `long 601.5 / short 380.0`，`err +0.18 %` |
 | 单应校正 | `.\measure.exe --self-homography` | 3 个场景全 `[PASS]`：角点误差 2.2 px，标记间距 +0.4 %，`[SELF] PASS`（退出码 0） |
 | 库自检 | `.\measure.exe --self-test` | 上面两项 + 标定闭环（当量误差 +0.12 %），末行 `[SELF-TEST] PASS`（退出码 0） |
-| 真实标定复算 | `.\_calib.exe --solve 25 ..\data\samples\calib_imgs` | `fx≈550.9`，`RMS≈1.07 px` |
+| 深度学习全闭环 | `.\qt-app\vision_e2e_test.exe` | OpenCV 预处理 + ONNX Runtime YOLOv8n 推理（~39 ms）+ SQLite 写入查询 + CSV 导出全 `[PASS]` |
 
 ---
 
@@ -144,7 +171,7 @@ cmake --build build/qt-app
 自检：换成两参数模型（k1,k2）后 fx 只变 0.36 %（稳定）；直线度检验校正后弯曲量 0.317 px。
 **已知风险**：主点偏离画面中心 40.9 px（6.4 % 画幅），测量前必须用标准件对标，详见 `docs/CALIB.md`。
 
-### 2. 缺陷检测（`_detect`）
+### 2. 传统缺陷检测（`detect`）
 
 合成工件上 **5/5 命中、0 误检**（3 处暗斑 + 1 条划痕 + 1 处亮点）。
 
@@ -185,7 +212,7 @@ cmake --build build/qt-app
 结论：**在两图上都稳的是 `relmax`**，`p999` 直接崩——划痕像素占 ROI 的 0.28 %，已经超过 0.1 % 的尾部，分位数被缺陷自己顶到 27~57，乘 3 之后暗缺陷一个都出不来（这一版已经给 `p999` 放宽到只统计 ROI 内，仍救不回来）。
 但 `relmax` 本质是"跟着最强缺陷走"，它不知道噪声底：良品图加噪声后 `0.2×max` 掉到下限 8，而噪声尾部已经到 14，于是 19 个误检（σ=10 时 251 个）。要同时具备"弱的缺陷能测"和"噪声大也不误检"，还是得回到良品图统计（`good`）：`workpiece_dim.png` 少 1 个是 3× 噪声裕量的正常代价，把倍数从 3 降到 2 就能补上，但误检裕量同时变薄。
 
-### 3. 尺寸测量（`_measure`）
+### 3. 尺寸测量（`measure`）
 
 测量算法已经独立成库 `vision_core`（`include/vision/rect_measurer.h` + `src/vision/rect_measurer.cpp`），`measure.cpp` 只剩 CLI：
 
@@ -218,7 +245,7 @@ vision::MeasureOptions opt;
 opt.wantVis = false;                          // vis 留空，数字不变
 ```
 
-### 4. 四点单应校正（`_measure --rectify`）
+### 4. 四点单应校正（`measure --rectify`）
 
 `--rectify` 把卡片的四个真实角点（`approxPolyDP` 取出，`atan2` 绕质心排序 + 把 x+y 最小的点转到首位）单应映射到 856 × 540，也就是"卡片真实尺寸 × 10"。**目标尺寸一固定，当量就变成常数 0.1 mm/px**，不需要再拿标定板换算。
 
@@ -237,13 +264,13 @@ opt.wantVis = false;                          // vis 留空，数字不变
 | 模块 | 状态 | 说明 |
 |---|---|---|
 | 环境与构建 | 完成 | 一键构建，运行库自动部署 |
-| cv::Mat 内存模型 | 完成 | 浅拷贝 / ROI / 连续性的实测数据在 `_mat` 输出里 |
+| cv::Mat 内存模型 | 完成 | 浅拷贝 / ROI / 连续性的实测数据在 `mat` 输出里 |
 | 相机取流与曝光 | 完成 | DSHOW 640×480，手动曝光 −3（max 192 不削顶），8 fps |
 | 相机标定 | 完成 | RMS 1.07 px，主点偏移属已知风险 |
 | 缺陷检测 | 完成 | 5/5 命中 0 误检；阈值 = `max(8, 0.2 × max响应)`，两档对比度（1.0× / 0.45×）同参数通过；弱对比下真正起作用的是下限 8 |
 | 尺寸测量 | **未完成** | 合成数据 +0.18 %；真实采集的短边误差来自相机不垂直（贴画幅边的假数据已由贴边闸门拦掉）；四点单应把透视误差清零（正视图 0.1 mm/px），仍缺标准件对标 |
 | 重复性统计 | 完成 | 同机位 30 次：长边 std 0.014 mm、短边 std 0.035 mm；三个角度间差 1.7 % |
-| Qt 界面 | V0 完成 | 预览 + 相机 + 测量按钮 + 日志；界面层不含算法，全部经 `vision_core` 调用 |
+| Qt 多线程 + ONNX YOLO + SQLite | 完成 | 传统 OpenCV 预处理 + ONNX Runtime YOLOv8n（CPU ~39 ms）+ `QThread` 防堆积实时推理 + SQLite 双表事务存库 / 良率看板 / CSV 导出 |
 
 ---
 
@@ -275,6 +302,9 @@ opt.wantVis = false;                          // vis 留空，数字不变
 
 9. **`approxPolyDP` 的四角有 2 px 量级的系统偏差**
    自检中真实角点已知，检出角点最大偏 2.24 px；单应放大后表现为标记间距 +0.39 %（768.8 vs 765.9 px）。透视误差消掉了，但"取角点"这一步的量化误差进了测量结果，只能靠亚像素边缘拟合压下去。
+
+10. **Windows `System32\onnxruntime.dll` 版本劫持**
+    Windows 系统目录自带旧版 `onnxruntime.dll`（API v10）。CMake 的 `file(GET_RUNTIME_DEPENDENCIES)` 会优先解析到 `System32` 并跳过拷贝，导致运行时报 `The given version [32] is not supported, only version 1 to 10 is supported`。解法是在 `POST_BUILD` 中显式将 SDK 目录下的新版 `onnxruntime.dll` 拷贝到可执行文件同级目录。
 
 ---
 
