@@ -1,6 +1,6 @@
-// day4_check.cpp —— 标定结果体检：把"畸变有多大"变成数字和图
+// check.cpp —— 标定结果体检：把"畸变有多大"变成数字和图
 //
-// 用法: day4_check <image>   （默认 calib_imgs/view_00.png）
+// 用法: check <image>   （默认 calib_imgs/view_00.png）
 // 输出: 位移统计表 + compare.png（原图/校正/红绿叠加）
 
 #include <opencv2/opencv.hpp>

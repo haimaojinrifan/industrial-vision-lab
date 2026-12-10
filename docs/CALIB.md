@@ -1,4 +1,4 @@
-﻿# 相机标定记录
+# 相机标定记录
 
 | 项 | 值 |
 |---|---|
@@ -55,7 +55,7 @@ build\calib2.yaml：简化模型 fx=578.7926，k1=-0.0310，k2=-0.1145，p1=p2=k
 ## 复现方式
 
 ```
-day4_calib --capture 0 -6      # 采图，SPACE 存到 calib_imgs/
-day4_calib --solve 25 calib_imgs
-day4_straight straight.png     # 直线度检验
+calib --capture 0 -6      # 采图，SPACE 存到 calib_imgs/
+calib --solve 25 calib_imgs
+straight straight.png     # 直线度检验
 ```

@@ -32,3 +32,7 @@ self_homography_*.png
 seg_mask.png
 straight_check.png
 self_rect.png
+data/defects.db
+data/defects.db-shm
+data/defects.db-wal
+data/snapshots/

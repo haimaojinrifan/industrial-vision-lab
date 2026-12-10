@@ -72,24 +72,24 @@ target_link_libraries(vision_core PUBLIC ${OpenCV_LIBS})
 # ---------------------------------------------------------------------------
 # Main programs
 # ---------------------------------------------------------------------------
-add_cv_app(day1_hello     src/day1_hello.cpp)
-add_cv_app(day2_mat       src/day2_mat.cpp)
-add_cv_app(day3_cap       src/day3_cap.cpp)
-add_cv_app(day4_calib     src/day4_calib.cpp)
-add_cv_app(day4_check     src/day4_check.cpp)
-add_cv_app(day4_straight  src/day4_straight.cpp)
-add_cv_app(day5_detect    src/day5_detect.cpp)
-add_cv_app(day6_measure   src/day6_measure.cpp)
-# day6_measure 只是 CLI：测量算法在 vision_core 里
-target_link_libraries(day6_measure PRIVATE vision_core ${OpenCV_LIBS})
-add_cv_app(day8_homography src/day8_homography.cpp)
+add_cv_app(hello      src/hello.cpp)
+add_cv_app(mat        src/mat.cpp)
+add_cv_app(cap        src/cap.cpp)
+add_cv_app(calib      src/calib.cpp)
+add_cv_app(check      src/check.cpp)
+add_cv_app(straight   src/straight.cpp)
+add_cv_app(detect     src/detect.cpp)
+add_cv_app(measure    src/measure.cpp)
+# measure 只是 CLI：测量算法在 vision_core 里
+target_link_libraries(measure PRIVATE vision_core ${OpenCV_LIBS})
+add_cv_app(homography src/homography.cpp)
 
 # Synthetic data generators (they do not need a camera)
 add_cv_app(gen_workpiece  tools/gen_workpiece.cpp)
 add_cv_app(gen_circle     tools/gen_circle.cpp)
 
-# day6_measure uses std::filesystem -> needs C++17
-set_target_properties(day6_measure day8_homography PROPERTIES
+# measure uses std::filesystem -> needs C++17
+set_target_properties(measure homography PROPERTIES
     CXX_STANDARD 17
     CXX_STANDARD_REQUIRED ON)
 

@@ -1,4 +1,4 @@
-// day4_straight.cpp — Day 4 直线度检验
+// straight.cpp — Day 4 直线度检验
 //
 // 用途：拿一把尺子 / 桌沿 / 门框边，斜穿画面拍一张照片，
 //       量一下这条"本来笔直"的边，在 undistort 前后到底有多弯。
@@ -9,7 +9,7 @@
 //       校正得对，这个数应该掉到 2px 以下；校正得不对，它会一直留着，
 //       并且直接变成 Day 6 尺寸测量的系统误差。
 //
-// 用法：day4_straight.exe <image> [calib.yaml]
+// 用法：straight.exe <image> [calib.yaml]
 // 输出：原始图 / 校正图各自的弯曲量，以及 straight_check.png
 
 #include <opencv2/opencv.hpp>
@@ -162,7 +162,7 @@ static void label(cv::Mat& img, const cv::Mat& src, const std::string& title,
 int main(int argc, char** argv)
 {
     if (argc < 2) {
-        std::cout << "usage: day4_straight <image> [calib.yaml]\n"
+        std::cout << "usage: straight <image> [calib.yaml]\n"
                      "  拍一张长直边（尺子/桌沿/门框）斜穿画面的照片，\n"
                      "  边缘要清晰、和背景反差大、别过曝。\n";
         return 1;

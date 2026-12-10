@@ -1,6 +1,6 @@
 // Day 2｜cv::Mat 内存模型实验
 // 编译：把本文件加入 CMakeLists.txt，或单独：
-//   g++ day2_mat.cpp -o day2_mat -I<opencv>/include -L<opencv>/lib -lopencv_core -lopencv_imgproc -lopencv_highgui -lopencv_imgcodecs -lopencv_videoio
+//   g++ mat.cpp -o mat -I<opencv>/include -L<opencv>/lib -lopencv_core -lopencv_imgproc -lopencv_highgui -lopencv_imgcodecs -lopencv_videoio
 //
 // 五个实验全部用一张自造的彩色图，不依赖外部图片，保证你能跑。
 // 每个实验都打印「预期 vs 实际」，请在终端里逐条对照。

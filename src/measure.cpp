@@ -1,4 +1,4 @@
-// day6_measure.cpp —— CLI 外壳：解析参数 → 读图 → 调 vision::RectMeasurer → 打印。用法见 --help。
+// measure.cpp —— CLI 外壳：解析参数 → 读图 → 调 vision::RectMeasurer → 打印。用法见 --help。
 // 测量算法全在 include/vision/rect_measurer.h + src/vision/rect_measurer.cpp，这个文件不碰算法。
 #include "vision/rect_measurer.h"
 #include "vision/rect_self_test.h"

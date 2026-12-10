@@ -4,7 +4,7 @@ C++17 / OpenCV 4.x 实现的工业视觉链路练习：**相机标定 → 畸变
 
 
 ```
-day4_calib  ──►  day4_check / day4_straight  ──►  day5_detect  ──►  day6_measure
+_calib  ──►  _check / _straight  ──►  _detect  ──►  _measure
 棋盘格标定        畸变校正是否可信                缺陷检测          像素 → 毫米
                                                                    └─ --rectify 四点单应
 ```
@@ -21,14 +21,14 @@ cv_1/
 │   ├── rect_measurer.h             RectMeasurer / RectResult / MeasureOptions
 │   └── rect_self_test.h            合成图自检接口
 ├── src/                            主线程序（每个对应一个阶段）
-│   ├── day1_hello.cpp              环境自检
-│   ├── day2_mat.cpp                cv::Mat 内存模型实验
-│   ├── day3_cap.cpp                VideoCapture / VideoWriter 取流与帧率
-│   ├── day4_calib.cpp              棋盘格标定（含 --synth 合成自检）
-│   ├── day4_check.cpp              畸变校正的位移可视化
-│   ├── day4_straight.cpp           直线度检验（判断标定能不能用于测量）
-│   ├── day5_detect.cpp             缺陷检测（黑帽 + 顶帽 + 形态学）
-│   ├── day6_measure.cpp            尺寸测量 CLI（解析参数 → 读图 → 调 vision_core → 打印）
+│   ├── hello.cpp              环境自检
+│   ├── mat.cpp                cv::Mat 内存模型实验
+│   ├── cap.cpp                VideoCapture / VideoWriter 取流与帧率
+│   ├── calib.cpp              棋盘格标定（含 --synth 合成自检）
+│   ├── check.cpp              畸变校正的位移可视化
+│   ├── straight.cpp           直线度检验（判断标定能不能用于测量）
+│   ├── detect.cpp             缺陷检测（黑帽 + 顶帽 + 形态学）
+│   ├── measure.cpp            尺寸测量 CLI（解析参数 → 读图 → 调 vision_core → 打印）
 │   └── vision/                     vision_core 库实现：不读文件、不打印、不知道路径
 │       ├── rect_measurer.cpp       分割 / 矩形拟合 / 像素当量 / 四点单应
 │       └── rect_self_test.cpp      合成图自检
@@ -118,13 +118,13 @@ cmake --build build/qt-app
 
 | 程序 | 命令 | 期望输出 |
 |---|---|---|
-| 环境自检 | `.\day1_hello.exe` | 弹出测试图案窗口，标题带 OpenCV 版本 |
-| 标定自检 | `.\day4_calib.exe --synth` | 12/12 视角检出，`fx≈604`，`RMS≈0.12 px` |
-| 缺陷检测 | `.\gen_workpiece.exe workpiece.png`<br>`.\gen_workpiece.exe good.png 0`<br>`.\day5_detect.exe workpiece.png good.png` | 画出 5 个框（4 暗 + 1 亮），0 误检；良品图上 0 框 |
-| 尺寸测量 | `.\day6_measure.exe --self-rect` | `long 601.5 / short 380.0`，`err +0.18 %` |
-| 单应校正 | `.\day6_measure.exe --self-homography` | 3 个场景全 `[PASS]`：角点误差 2.2 px，标记间距 +0.4 %，`[SELF] PASS`（退出码 0） |
-| 库自检 | `.\day6_measure.exe --self-test` | 上面两项 + 标定闭环（当量误差 +0.12 %），末行 `[SELF-TEST] PASS`（退出码 0） |
-| 真实标定复算 | `.\day4_calib.exe --solve 25 ..\data\samples\calib_imgs` | `fx≈550.9`，`RMS≈1.07 px` |
+| 环境自检 | `.\_hello.exe` | 弹出测试图案窗口，标题带 OpenCV 版本 |
+| 标定自检 | `.\_calib.exe --synth` | 12/12 视角检出，`fx≈604`，`RMS≈0.12 px` |
+| 缺陷检测 | `.\gen_workpiece.exe workpiece.png`<br>`.\gen_workpiece.exe good.png 0`<br>`.\detect.exe workpiece.png good.png` | 画出 5 个框（4 暗 + 1 亮），0 误检；良品图上 0 框 |
+| 尺寸测量 | `.\measure.exe --self-rect` | `long 601.5 / short 380.0`，`err +0.18 %` |
+| 单应校正 | `.\measure.exe --self-homography` | 3 个场景全 `[PASS]`：角点误差 2.2 px，标记间距 +0.4 %，`[SELF] PASS`（退出码 0） |
+| 库自检 | `.\measure.exe --self-test` | 上面两项 + 标定闭环（当量误差 +0.12 %），末行 `[SELF-TEST] PASS`（退出码 0） |
+| 真实标定复算 | `.\_calib.exe --solve 25 ..\data\samples\calib_imgs` | `fx≈550.9`，`RMS≈1.07 px` |
 
 ---
 
@@ -144,7 +144,7 @@ cmake --build build/qt-app
 自检：换成两参数模型（k1,k2）后 fx 只变 0.36 %（稳定）；直线度检验校正后弯曲量 0.317 px。
 **已知风险**：主点偏离画面中心 40.9 px（6.4 % 画幅），测量前必须用标准件对标，详见 `docs/CALIB.md`。
 
-### 2. 缺陷检测（`day5_detect`）
+### 2. 缺陷检测（`_detect`）
 
 合成工件上 **5/5 命中、0 误检**（3 处暗斑 + 1 条划痕 + 1 处亮点）。
 
@@ -172,7 +172,7 @@ cmake --build build/qt-app
 
 > 弱对比那一列值得注意：两个阈值都撞在下限 `8.0` 上——`0.2×31 = 6.2`、`0.25×27 = 6.75` 都被 `std::max()` 吃掉。也就是说那张图里真正起作用的是**固定值 8.0**，相对阈值并没有生效。**真正的瓶颈是 floor，不是 ratio**；要再压一档对比度（`gen_workpiece.exe workpiece_dim2.png 0.30`）才能把这条边界测出来。
 
-`good` 模式（推荐用于产线）不用待检图自己算阈值，而是拿**良品图黑帽响应的 99.9 分位数 ×3**（`day5_detect.exe <part.png> <good.png>`，第二个参数是良品图，尺寸需一致）。合成数据上 `p99.9 = 7` → `thr ≈ 21`：待检图 4/4 暗缺陷 + 1/1 亮点，良品图自身 **0 框**。良品图怎么来：`gen_workpiece.exe good.png 0` 把缺陷幅值置 0，光照/纹理/噪声分布与待检图完全一致。
+`good` 模式（推荐用于产线）不用待检图自己算阈值，而是拿**良品图黑帽响应的 99.9 分位数 ×3**（`detect.exe <part.png> <good.png>`，第二个参数是良品图，尺寸需一致）。合成数据上 `p99.9 = 7` → `thr ≈ 21`：待检图 4/4 暗缺陷 + 1/1 亮点，良品图自身 **0 框**。良品图怎么来：`gen_workpiece.exe good.png 0` 把缺陷幅值置 0，光照/纹理/噪声分布与待检图完全一致。
 阈值策略四选一，用 `--thr=<mode>` 选（`auto` = 给了良品图走 `good`，否则走 `relmax`），运行时末行打印实际生效的值：`[thr] blackhat=12.2 tophat=13.5`。顶帽也已改为同样的相对阈值 `max(8, 0.25 × max)`，不再是固定的 20。
 
 | 场景 | `relmax`（0.2×max） | `p999`（待检图 99.9 分位×3） | `fixed`（12） | `good`（良品图分位×3） |
@@ -185,9 +185,9 @@ cmake --build build/qt-app
 结论：**在两图上都稳的是 `relmax`**，`p999` 直接崩——划痕像素占 ROI 的 0.28 %，已经超过 0.1 % 的尾部，分位数被缺陷自己顶到 27~57，乘 3 之后暗缺陷一个都出不来（这一版已经给 `p999` 放宽到只统计 ROI 内，仍救不回来）。
 但 `relmax` 本质是"跟着最强缺陷走"，它不知道噪声底：良品图加噪声后 `0.2×max` 掉到下限 8，而噪声尾部已经到 14，于是 19 个误检（σ=10 时 251 个）。要同时具备"弱的缺陷能测"和"噪声大也不误检"，还是得回到良品图统计（`good`）：`workpiece_dim.png` 少 1 个是 3× 噪声裕量的正常代价，把倍数从 3 降到 2 就能补上，但误检裕量同时变薄。
 
-### 3. 尺寸测量（`day6_measure`）
+### 3. 尺寸测量（`_measure`）
 
-测量算法已经独立成库 `vision_core`（`include/vision/rect_measurer.h` + `src/vision/rect_measurer.cpp`），`day6_measure.cpp` 只剩 CLI：
+测量算法已经独立成库 `vision_core`（`include/vision/rect_measurer.h` + `src/vision/rect_measurer.cpp`），`measure.cpp` 只剩 CLI：
 
 ```cpp
 vision::RectMeasurer m;                       // 默认 Otsu + 暗目标
@@ -195,7 +195,7 @@ vision::RectResult   r;
 if (m.measure(src, r)) m.report(r, std::cout, "SINGLE");   // 不读文件、不打印
 ```
 
-库里没有 `imread` / `imwrite` / `printf` / `std::cout`，也不知道任何文件路径：调用方给 `cv::Mat`，拿 `RectResult`（含 `vis` 可视化和 `notes` 诊断文本）自己决定怎么存、怎么显示。Qt 界面直接 include 这个头文件即可，不用再 `system("day6_measure.exe ...")`。自检也一样：`runMeasureSelfTest(os)` 一个文件都不写，只有显式给前缀（CLI 传 `"self"`）时才落 `self_rect.png` / `self_homography_*.png`。重构前后 `--single / --calib / --rectify / --batch-fixed / --self-rect / --self-homography` 的输出逐字节一致（`fc /b` 校验，PNG 也一致），只有 `--help` 多了 `--self-test` 一行；之后的贴边闸门是有意改行为，见下。
+库里没有 `imread` / `imwrite` / `printf` / `std::cout`，也不知道任何文件路径：调用方给 `cv::Mat`，拿 `RectResult`（含 `vis` 可视化和 `notes` 诊断文本）自己决定怎么存、怎么显示。Qt 界面直接 include 这个头文件即可，不用再 `system("measure.exe ...")`。自检也一样：`runMeasureSelfTest(os)` 一个文件都不写，只有显式给前缀（CLI 传 `"self"`）时才落 `self_rect.png` / `self_homography_*.png`。重构前后 `--single / --calib / --rectify / --batch-fixed / --self-rect / --self-homography` 的输出逐字节一致（`fc /b` 校验，PNG 也一致），只有 `--help` 多了 `--self-test` 一行；之后的贴边闸门是有意改行为，见下。
 
 | 场景 | 结果 |
 |---|---|
@@ -218,7 +218,7 @@ vision::MeasureOptions opt;
 opt.wantVis = false;                          // vis 留空，数字不变
 ```
 
-### 4. 四点单应校正（`day6_measure --rectify`）
+### 4. 四点单应校正（`_measure --rectify`）
 
 `--rectify` 把卡片的四个真实角点（`approxPolyDP` 取出，`atan2` 绕质心排序 + 把 x+y 最小的点转到首位）单应映射到 856 × 540，也就是"卡片真实尺寸 × 10"。**目标尺寸一固定，当量就变成常数 0.1 mm/px**，不需要再拿标定板换算。
 
@@ -237,7 +237,7 @@ opt.wantVis = false;                          // vis 留空，数字不变
 | 模块 | 状态 | 说明 |
 |---|---|---|
 | 环境与构建 | 完成 | 一键构建，运行库自动部署 |
-| cv::Mat 内存模型 | 完成 | 浅拷贝 / ROI / 连续性的实测数据在 `day2_mat` 输出里 |
+| cv::Mat 内存模型 | 完成 | 浅拷贝 / ROI / 连续性的实测数据在 `_mat` 输出里 |
 | 相机取流与曝光 | 完成 | DSHOW 640×480，手动曝光 −3（max 192 不削顶），8 fps |
 | 相机标定 | 完成 | RMS 1.07 px，主点偏移属已知风险 |
 | 缺陷检测 | 完成 | 5/5 命中 0 误检；阈值 = `max(8, 0.2 × max响应)`，两档对比度（1.0× / 0.45×）同参数通过；弱对比下真正起作用的是下限 8 |
@@ -289,4 +289,4 @@ opt.wantVis = false;                          // vis 留空，数字不变
 ## 参考
 
 - OpenCV 官方文档：Camera Calibration and 3D Reconstruction
-- ISO/IEC 7810 ID-1：银行卡尺寸 85.60 × 53.98 mm（用作长度标准件）
+

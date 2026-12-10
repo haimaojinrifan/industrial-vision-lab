@@ -1,12 +1,12 @@
-// day4_calib.cpp —— Week 1 Day 4：相机标定（张正友棋盘格法）
+// calib.cpp —— Week 1 Day 4：相机标定（张正友棋盘格法）
 //
 // 用法:
-//   day4_calib --gen [square_px]                  生成 9x6 内角点棋盘格 PNG（默认方格 40px）
-//   day4_calib --capture [camera_index]            摄像头采标定图（空格存图，ESC 结束）
-//   day4_calib --solve <square_mm> [img_dir]       求解内参 + 畸变 -> calib.yaml
-//   day4_calib --synth                             合成数据自检：验证求解器能还原真值
-//   day4_calib --undistort <image.png>             【教学版】单张校正对比，原生 undistort，左右拼接
-//   day4_calib --undistort --live [camera_index]   摄像头实时畸变校正预览
+//   calib --gen [square_px]                  生成 9x6 内角点棋盘格 PNG（默认方格 40px）
+//   calib --capture [camera_index]            摄像头采标定图（空格存图，ESC 结束）
+//   calib --solve <square_mm> [img_dir]       求解内参 + 畸变 -> calib.yaml
+//   calib --synth                             合成数据自检：验证求解器能还原真值
+//   calib --undistort <image.png>             【教学版】单张校正对比，原生 undistort，左右拼接
+//   calib --undistort --live [camera_index]   摄像头实时畸变校正预览
 //
 // 棋盘格规格：9 列 x 6 行【内角点】= 10 x 7 个方格
 
@@ -575,7 +575,7 @@ int main(int argc, char** argv) {
         return runSnap(out, idx, true, expo);
     }
     if (mode == "--solve") {
-        if (argc < 3) { std::cout << "usage: day4_calib --solve <square_mm> [img_dir]\n"; return 1; }
+        if (argc < 3) { std::cout << "usage: calib --solve <square_mm> [img_dir]\n"; return 1; }
         double sq = atof(argv[2]);
         std::string dir = argc > 3 ? argv[3] : "calib_imgs";
         int flags = 0;
@@ -595,13 +595,13 @@ int main(int argc, char** argv) {
         else
         {
             std::cout << "usage:\n"
-                      << "  day4_calib --undistort image.png          教学版：undistort 单张左右对比\n"
-                      << "  day4_calib --undistort --live [cam_index] 实时高效 remap 预览\n";
+                      << "  calib --undistort image.png          教学版：undistort 单张左右对比\n"
+                      << "  calib --undistort --live [cam_index] 实时高效 remap 预览\n";
             return 1;
         }
     }
 
-    std::cout << "day4_calib  (9x6 inner-corner chessboard)\n"
+    std::cout << "calib  (9x6 inner-corner chessboard)\n"
               << "  --gen [square_px]                  生成棋盘格 PNG\n"
               << "  --capture [camera_index]          采标定图（SPACE 存，ESC 退）\n"
               << "  --snap <out.png> [idx] [exp]      抓一张图（给直线度检验用，640x480）\n"

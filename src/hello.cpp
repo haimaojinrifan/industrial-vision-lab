@@ -1,8 +1,8 @@
-// day1_hello.cpp —— 环境自检：确认 OpenCV 能链接、能读图、能开窗口
+// hello.cpp —— 环境自检：确认 OpenCV 能链接、能读图、能开窗口
 //
 // 用法:
-//   day1_hello              生成一张测试图案并显示
-//   day1_hello <image>      显示指定图片
+//   hello              生成一张测试图案并显示
+//   hello <image>      显示指定图片
 #include <opencv2/opencv.hpp>
 #include <cstdio>
 
@@ -44,7 +44,7 @@ int main(int argc, char** argv)
         std::printf("generated a 640x480 test pattern (no image argument given)\n");
     }
 
-    cv::imshow("day1_hello  (press any key to quit)", img);
+    cv::imshow("hello  (press any key to quit)", img);
     cv::waitKey(0);
     cv::destroyAllWindows();
     return 0;

@@ -1,7 +1,7 @@
-// day8_homography.cpp —— 四点单应校正：把倾斜拍摄的平面工件映射回正面视图
+// homography.cpp —— 四点单应校正：把倾斜拍摄的平面工件映射回正面视图
 //
 // 用法:
-//   day8_homography.exe <img 或 目录> [--canvas 1400x900] [--offset 300]
+//   homography.exe <img 或 目录> [--canvas 1400x900] [--offset 300]
 //
 // 原理:
 //   卡片真实尺寸 85.60 x 53.98 mm，放大 10 倍当作目标坐标系 -> 856 x 540 单位，
@@ -776,7 +776,7 @@ int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::cout << "usage: day8_homography <img|dir> [--manual] [--quads file] [--canvas WxH] [--offset X,Y] [--bright]\n";
+        std::cout << "usage: homography <img|dir> [--manual] [--quads file] [--canvas WxH] [--offset X,Y] [--bright]\n";
         return 0;
     }
 
