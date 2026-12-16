@@ -65,9 +65,9 @@ int main(int argc, char *argv[])
 
     const QString root = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../.."));
     const QString onnxPath   = (argc > 1) ? QString::fromLocal8Bit(argv[1])
-                                          : QDir(root).filePath(QStringLiteral("data/models/yolov8n.onnx"));
+                                          : QDir(root).filePath(QStringLiteral("data/models/neu_det_yolov8n.onnx"));
     const QString labelsPath = (argc > 2) ? QString::fromLocal8Bit(argv[2])
-                                          : QDir(root).filePath(QStringLiteral("data/models/coco.names"));
+                                          : QDir(root).filePath(QStringLiteral("data/models/neu_det.names"));
     const QString imgPath    = (argc > 3) ? QString::fromLocal8Bit(argv[3]) : QString();
     const int benchRuns      = (argc > 4) ? std::max(1, std::atoi(argv[4])) : 30;
 

@@ -404,12 +404,17 @@ void MainWindow::initDatabase()
 
 void MainWindow::autoLoadDefaultModel()
 {
-    const QString onnxPath   = findDataFile(QStringLiteral("models/yolov8n.onnx"));
-    const QString labelsPath = findDataFile(QStringLiteral("models/coco.names"));
+    QString onnxPath   = findDataFile(QStringLiteral("models/neu_det_yolov8n.onnx"));
+    QString labelsPath = findDataFile(QStringLiteral("models/neu_det.names"));
 
     if (onnxPath.isEmpty()) {
-        ui->lblModelInfo->setText(QStringLiteral("未找到默认模型 data/models/yolov8n.onnx"));
-        log(QStringLiteral("未找到默认模型 data/models/yolov8n.onnx，请点击“加载 ONNX 模型”选择"));
+        onnxPath   = findDataFile(QStringLiteral("models/yolov8n.onnx"));
+        labelsPath = findDataFile(QStringLiteral("models/coco.names"));
+    }
+
+    if (onnxPath.isEmpty()) {
+        ui->lblModelInfo->setText(QStringLiteral("未找到默认模型 data/models/neu_det_yolov8n.onnx"));
+        log(QStringLiteral("未找到默认模型，请点击“加载 ONNX 模型”选择"));
         return;
     }
 

@@ -502,12 +502,30 @@ cv::Mat YoloDetector::drawDetections(const cv::Mat& bgr,
                                      double totalMs,
                                      bool showStatusBanner)
 {
-    cv::Mat vis = bgr.clone();
-    if (vis.empty()) return vis;
+    if (bgr.empty()) return {};
+
+    // 对低分辨率工业图像（如 NEU-DET 200x200）在可视化副本上等比放大，确保标签清晰不遮挡目标
+    float visScale = 1.0f;
+    cv::Mat vis;
+    const int minSide = std::min(bgr.cols, bgr.rows);
+    if (minSide > 0 && minSide < 520) {
+        visScale = 600.0f / static_cast<float>(minSide);
+        cv::resize(bgr, vis,
+                   cv::Size(static_cast<int>(std::round(bgr.cols * visScale)),
+                            static_cast<int>(std::round(bgr.rows * visScale))),
+                   0, 0, cv::INTER_CUBIC);
+    } else {
+        vis = bgr.clone();
+    }
 
     for (const auto& det : detections) {
         const cv::Scalar col = colorForClass(det.classId);
-        cv::rectangle(vis, det.box, col, 2, cv::LINE_AA);
+        const cv::Rect sbox(
+            static_cast<int>(std::round(det.box.x * visScale)),
+            static_cast<int>(std::round(det.box.y * visScale)),
+            static_cast<int>(std::round(det.box.width * visScale)),
+            static_cast<int>(std::round(det.box.height * visScale)));
+        cv::rectangle(vis, sbox, col, 2, cv::LINE_AA);
 
         std::ostringstream oss;
         oss.setf(std::ios::fixed);
@@ -517,13 +535,18 @@ cv::Mat YoloDetector::drawDetections(const cv::Mat& bgr,
 
         int baseline = 0;
         const cv::Size textSz = cv::getTextSize(label, cv::FONT_HERSHEY_SIMPLEX, 0.55, 1, &baseline);
-        const int top = std::max(det.box.y, textSz.height + 6);
+        int top = sbox.y;
+        if (top - textSz.height - 8 < 42) {
+            // 框靠近顶部时将标签画在框内顶部，避免与顶部状态栏重叠
+            top = std::min(vis.rows - 4, sbox.y + textSz.height + 10);
+        }
+        const int left = std::clamp(sbox.x, 0, std::max(0, vis.cols - textSz.width - 10));
         cv::rectangle(vis,
-                      cv::Point(det.box.x, top - textSz.height - 6),
-                      cv::Point(det.box.x + textSz.width + 8, top),
+                      cv::Point(left, top - textSz.height - 6),
+                      cv::Point(left + textSz.width + 8, top),
                       col, cv::FILLED);
         cv::putText(vis, label,
-                    cv::Point(det.box.x + 4, top - 4),
+                    cv::Point(left + 4, top - 4),
                     cv::FONT_HERSHEY_SIMPLEX, 0.55,
                     cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
     }
@@ -541,10 +564,10 @@ cv::Mat YoloDetector::drawDetections(const cv::Mat& bgr,
         }
         const std::string text = banner.str();
         int baseline = 0;
-        const cv::Size sz = cv::getTextSize(text, cv::FONT_HERSHEY_SIMPLEX, 0.65, 2, &baseline);
-        cv::rectangle(vis, cv::Point(10, 10), cv::Point(24 + sz.width, 22 + sz.height), badgeCol, cv::FILLED);
-        cv::putText(vis, text, cv::Point(17, 16 + sz.height),
-                    cv::FONT_HERSHEY_SIMPLEX, 0.65, cv::Scalar(255, 255, 255), 2, cv::LINE_AA);
+        const cv::Size sz = cv::getTextSize(text, cv::FONT_HERSHEY_SIMPLEX, 0.58, 2, &baseline);
+        cv::rectangle(vis, cv::Point(10, 10), cv::Point(22 + sz.width, 20 + sz.height), badgeCol, cv::FILLED);
+        cv::putText(vis, text, cv::Point(16, 15 + sz.height),
+                    cv::FONT_HERSHEY_SIMPLEX, 0.58, cv::Scalar(255, 255, 255), 2, cv::LINE_AA);
     }
 
     return vis;
