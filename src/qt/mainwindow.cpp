@@ -649,6 +649,34 @@ void MainWindow::measureOnce()
         showMat(r.vis);
 }
 
+void MainWindow::enableAutoSnapshotAndQuit(const QString &savePath)
+{
+    autoDumpUiPath_ = savePath;
+    if (frame_.empty()) {
+        // 生成一张带模拟划痕/斑点的金属工件测试图，保证无外部示例图也能演示完整闭环
+        cv::Mat synth(480, 640, CV_8UC3, cv::Scalar(185, 190, 195));
+        for (int y = 0; y < synth.rows; ++y) {
+            cv::Vec3b *row = synth.ptr<cv::Vec3b>(y);
+            for (int x = 0; x < synth.cols; ++x) {
+                const int grad = static_cast<int>((x * 45.0 / synth.cols) - 22.0);
+                for (int c = 0; c < 3; ++c)
+                    row[x][c] = cv::saturate_cast<uchar>(row[x][c] + grad);
+            }
+        }
+        cv::rectangle(synth, cv::Rect(110, 90, 420, 300), cv::Scalar(118, 122, 126), cv::FILLED);
+        cv::rectangle(synth, cv::Rect(110, 90, 420, 300), cv::Scalar(75, 78, 82), 2);
+        cv::line(synth, cv::Point(180, 290), cv::Point(390, 255), cv::Scalar(58, 60, 62), 3, cv::LINE_AA);
+        cv::circle(synth, cv::Point(290, 180), 12, cv::Scalar(65, 65, 68), cv::FILLED);
+        cv::circle(synth, cv::Point(440, 230), 7, cv::Scalar(225, 225, 230), cv::FILLED);
+        frame_ = synth;
+        currentSource_ = QStringLiteral("synthetic_part.png");
+        showMat(frame_);
+    }
+    if (modelReady_) {
+        QTimer::singleShot(150, this, &MainWindow::detectOnce);
+    }
+}
+
 void MainWindow::onModelLoaded(bool ok, const QString &modelName, int inW, int inH, const QString &message)
 {
     modelReady_ = ok;
@@ -656,6 +684,9 @@ void MainWindow::onModelLoaded(bool ok, const QString &modelName, int inW, int i
     if (ok) {
         ui->lblModelInfo->setText(QStringLiteral("%1 (%2x%3)").arg(modelName).arg(inW).arg(inH));
         ui->lblModelInfo->setStyleSheet(QStringLiteral("color: #27ae60; font-weight: bold;"));
+        if (!autoDumpUiPath_.isEmpty() && !frame_.empty()) {
+            QTimer::singleShot(150, this, &MainWindow::detectOnce);
+        }
     } else {
         ui->lblModelInfo->setText(QStringLiteral("模型加载失败"));
         ui->lblModelInfo->setStyleSheet(QStringLiteral("color: #e74c3c; font-weight: bold;"));
@@ -740,6 +771,16 @@ void MainWindow::onInspectionFinished(const InspectionOutput &out)
                 .arg(static_cast<int>(out.detections.size()))
                 .arg(summary)
                 .arg(out.totalMs, 0, 'f', 1));
+    }
+
+    if (!autoDumpUiPath_.isEmpty()) {
+        const QString dumpPath = autoDumpUiPath_;
+        autoDumpUiPath_.clear();
+        QTimer::singleShot(250, this, [this, dumpPath]() {
+            QDir().mkpath(QFileInfo(dumpPath).absolutePath());
+            this->grab().save(dumpPath);
+            QCoreApplication::quit();
+        });
     }
 }
 

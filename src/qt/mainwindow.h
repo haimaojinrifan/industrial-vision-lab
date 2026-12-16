@@ -37,6 +37,8 @@ public:
 
     // 打开一张静态图（main 里可以用 argv[1] 传进来）
     bool loadImage(const QString &path);
+    // 启用启动后自动执行一次检测并截取主窗口截图退出（用于生成文档预览图）
+    void enableAutoSnapshotAndQuit(const QString &savePath);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -137,4 +139,5 @@ private:
     InspectionWorker *worker_ = nullptr;
     DefectDatabase db_;
     QString snapshotDir_;
+    QString autoDumpUiPath_;
 };
